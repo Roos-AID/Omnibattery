@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Sessy Plus** as its own brand (local API V2): telemetry from `/api/v2/power/status`, power limits up to 3 × 2,500 W, charge/discharge energy synthesised from battery power (the Plus has no energy counters), Battery Full/Empty/Error binary sensors, per-inverter power and live power range sensors. The Sessy dongle driver is unchanged.
+
 ## [2.0.0] - 2026-12-07
 
 > [!WARNING]
