@@ -734,3 +734,161 @@ def test_a_lasting_degradation_is_reported_in_repairs(monkeypatch):
     # from before a restart); the recovery then deletes the L1 issue itself.
     assert deleted[-1][0][2].endswith(f"_{PHASE_L1}")
 
+
+
+# --------------------------------------------------------------------------- #
+# Three-phase batteries (L1 + L2 + L3): a third of the power on every phase.
+# 25 A fuses, 230 V x 0.90 = 207 W per amp.
+# --------------------------------------------------------------------------- #
+
+from custom_components.omnibattery.const import (  # noqa: E402
+    PHASE_ALL,
+    PHASE_ASSIGNMENT_VALUES,
+    normalize_battery_phase,
+)
+
+
+def _healthy_states(now, l1=0, l2=0, l3=0):
+    return {
+        "sensor.l1": _state(l1, now=now),
+        "sensor.l2": _state(l2, now=now),
+        "sensor.l3": _state(l3, now=now),
+    }
+
+
+def test_three_phase_value_is_a_valid_assignment():
+    assert PHASE_ALL in PHASE_ASSIGNMENT_VALUES
+    assert normalize_battery_phase(PHASE_ALL) == PHASE_ALL
+    assert normalize_battery_phase("l4") == PHASE_UNASSIGNED
+
+
+def test_three_phase_battery_is_capped_by_three_times_the_tightest_phase():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    limiter = _limiter(_healthy_states(now, l1=20), [plus])
+
+    allocation = limiter.limit_allocation({plus: 7500}, True, [plus])
+
+    # L1 has 5 A left = 1035 W; the battery puts a third on L1, so 3 x 1035 W.
+    assert allocation == {plus: 3105}
+    assert limiter._snapshots[PHASE_L1]["assigned_power_w"] == 1035
+    details = limiter.diagnostics()["limited_battery_details"]
+    assert details[0]["phase"] == PHASE_ALL
+    assert details[0]["limited_power_w"] == 7500 - 3105
+
+
+def test_three_phase_battery_is_not_limited_when_every_phase_has_room():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    limiter = _limiter(_healthy_states(now), [plus])
+
+    assert limiter.limit_allocation({plus: 7500}, True, [plus]) == {plus: 7500}
+    assert limiter.limit_allocation({plus: 6000}, False, [plus]) == {plus: 6000}
+
+
+def test_three_phase_battery_measured_power_counts_a_third_per_phase():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    plus.data["battery_power"] = 3105  # charging: 1035 W = 5 A per phase
+    limiter = _limiter(_healthy_states(now, l1=20, l2=5, l3=5), [plus])
+
+    snapshot = limiter.phase_snapshot(PHASE_L1)
+
+    assert snapshot["base_a"] == pytest.approx(15.0)
+    assert snapshot["charge_budget_w"] == 2070
+
+
+def test_single_phase_battery_comes_first_and_three_phase_gets_the_rest():
+    now = datetime.now(timezone.utc)
+    l1 = FakeCoordinator("L1 battery", PHASE_L1)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    limiter = _limiter(_healthy_states(now, l1=20), [l1, plus])
+
+    allocation = limiter.limit_allocation({l1: 1000, plus: 6000}, True, [l1, plus])
+
+    assert allocation[l1] == 1000
+    # 1035 W on L1 minus the 1000 W battery leaves 35 W: 3 x 35 W.
+    assert allocation[plus] == 105
+    assert limiter._snapshots[PHASE_L1]["assigned_power_w"] == 1035
+
+
+def test_three_phase_battery_charging_stops_when_one_phase_degrades():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    states = _healthy_states(now)
+    states["sensor.l2"] = _state("unavailable", now=now)
+    limiter = _limiter(states, [plus])
+
+    assert limiter.limit_allocation({plus: 3000}, True, [plus]) == {plus: 0}
+    details = limiter.diagnostics()["limited_battery_details"]
+    assert details[0]["reason"] == "sensor_unavailable"
+
+
+def test_three_phase_battery_discharge_holds_when_a_phase_degrades():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    plus.data["battery_power"] = -1500.0
+    limiter = _limiter(_healthy_states(now, l1=-2, l2=-2, l3=-2), [plus])
+    limiter.begin_cycle()
+    assert limiter.limit_allocation({plus: 1500}, False) == {plus: 1500}
+
+    limiter.hass.states._states["sensor.l3"] = _state(0, now=now, age_s=66)
+    limiter.begin_cycle()
+
+    # Each phase was delivering 500 W: the hold keeps 3 x 500 W, never more.
+    assert limiter.limit_allocation({plus: 4000}, False) == {plus: 1500}
+
+
+def test_three_phase_single_command_uses_the_tightest_phase():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    limiter = _limiter(_healthy_states(now, l3=-15), [plus])
+
+    # Exporting 15 A on L3 leaves 10 A of discharge there: 2070 W, x 3.
+    assert limiter.limit_single_command(plus, 0, 7500) == (0, 6210)
+    assert limiter.limit_single_command(plus, 7500, 0) == (7500, 0)
+
+
+def test_three_phase_single_command_counts_other_batteries_on_a_phase():
+    now = datetime.now(timezone.utc)
+    l1 = FakeCoordinator("L1 battery", PHASE_L1, max_power=6000)
+    l1.commanded_charge_power = 4140  # 20 A of the 25 A on L1
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    limiter = _limiter(_healthy_states(now), [l1, plus])
+
+    assert limiter.limit_single_command(plus, 7500, 0) == (3105, 0)
+
+
+def test_unconfigured_phases_do_not_limit_a_three_phase_battery():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    limiter = _limiter(_healthy_states(now, l1=20), [plus], configured_phases=())
+
+    assert limiter.limit_allocation({plus: 7500}, True, [plus]) == {plus: 7500}
+
+
+def test_diagnostics_list_a_three_phase_battery_on_every_phase():
+    now = datetime.now(timezone.utc)
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    other = FakeCoordinator("Other", PHASE_UNASSIGNED)
+    limiter = _limiter(_healthy_states(now), [plus, other])
+
+    diagnostics = limiter.diagnostics()
+
+    assert diagnostics["three_phase_batteries"] == ["Plus"]
+    assert diagnostics["unassigned_batteries"] == ["Other"]
+    for phase in (PHASE_L1, PHASE_L2, PHASE_L3):
+        assert diagnostics["phases"][phase]["batteries"] == ["Plus"]
+
+
+def test_battery_forms_offer_and_accept_the_three_phase_assignment():
+    from custom_components.omnibattery.config_flow import (
+        _battery_phase_schema,
+        _phase_assignment_is_valid,
+    )
+
+    _field, selector = _battery_phase_schema(PHASE_ALL)
+    values = [option["value"] for option in selector.config["options"]]
+    assert values == [PHASE_UNASSIGNED, PHASE_L1, PHASE_L2, PHASE_L3, PHASE_ALL]
+    assert _field.default() == PHASE_ALL
+    assert _phase_assignment_is_valid(PHASE_ALL)

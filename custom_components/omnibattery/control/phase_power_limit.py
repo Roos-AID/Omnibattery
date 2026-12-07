@@ -37,11 +37,13 @@ from ..const import (
     PHASE_L1,
     PHASE_L2,
     PHASE_L3,
+    PHASE_ALL,
     PHASE_NOMINAL_VOLTAGE_V,
     PHASE_SENSOR_DEGRADED_REPAIR_S,
     PHASE_UNASSIGNED,
     PHASE_VALUES,
     SLOT_MODE_MANUAL,
+    normalize_battery_phase,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,7 +58,9 @@ PHASE_LIMIT_KEYS = {
     PHASE_L2: CONF_PHASE_2_FUSE_SIZE,
     PHASE_L3: CONF_PHASE_3_FUSE_SIZE,
 }
-PHASE_LABELS = {PHASE_L1: "L1", PHASE_L2: "L2", PHASE_L3: "L3"}
+PHASE_LABELS = {PHASE_L1: "L1", PHASE_L2: "L2", PHASE_L3: "L3", PHASE_ALL: "L1+L2+L3"}
+# Share of a three-phase battery's power that each phase carries.
+THREE_PHASE_SHARE = 1.0 / len(PHASE_VALUES)
 ROUNDING_W = 5
 
 
@@ -256,9 +260,8 @@ class PhasePowerLimiter:
                     None,
                 )
                 if battery_data is not None:
-                    phase = battery_data.get(CONF_BATTERY_PHASE)
-                    coordinator.phase = (
-                        phase if phase in PHASE_VALUES else PHASE_UNASSIGNED
+                    coordinator.phase = normalize_battery_phase(
+                        battery_data.get(CONF_BATTERY_PHASE)
                     )
 
     def begin_cycle(self) -> None:
@@ -272,12 +275,75 @@ class PhasePowerLimiter:
             phase = getattr(coordinator, CONF_BATTERY_PHASE, None)
         return phase if phase in PHASE_VALUES else None
 
+    def _is_three_phase(self, coordinator: Any) -> bool:
+        """Return whether the battery spreads its power over L1, L2 and L3."""
+        phase = getattr(coordinator, "phase", None)
+        if phase not in PHASE_VALUES and phase != PHASE_ALL:
+            phase = getattr(coordinator, CONF_BATTERY_PHASE, None)
+        return phase == PHASE_ALL
+
+    def _phase_share(self, coordinator: Any, phase: str) -> float:
+        """Fraction of the battery's power that flows through ``phase``."""
+        if self._battery_phase(coordinator) == phase:
+            return 1.0
+        if phase in PHASE_VALUES and self._is_three_phase(coordinator):
+            return THREE_PHASE_SHARE
+        return 0.0
+
+    def _is_protected(self, coordinator: Any) -> bool:
+        """Return whether the battery sits inside the phase envelope."""
+        return self._battery_phase(coordinator) is not None or self._is_three_phase(coordinator)
+
     def _phase_has_batteries(self, phase: str) -> bool:
         """Return whether a battery is assigned to a physical phase."""
         return any(
-            self._battery_phase(coordinator) == phase
+            self._phase_share(coordinator, phase) > 0
             for coordinator in getattr(self.controller, "coordinators", []) or []
         )
+
+    def _phase_budget(
+        self, snapshot: dict[str, Any], is_charging: bool
+    ) -> float | None:
+        """Watts the phase allows in this direction; None when it is unlimited."""
+        if snapshot.get("reason") == "not_configured":
+            return None
+        if snapshot["degraded"]:
+            return float(self._degraded_budget(snapshot, is_charging))
+        return float(
+            snapshot["charge_budget_w" if is_charging else "discharge_budget_w"]
+        )
+
+    def _three_phase_room(
+        self,
+        used_per_phase: dict[str, float],
+        is_charging: bool,
+        *,
+        skip_degraded: bool = False,
+    ) -> float | None:
+        """Total watts a three-phase battery may add: three times the tightest phase.
+
+        ``used_per_phase`` is the power already placed on each phase. None means
+        no phase limits it. With ``skip_degraded`` a degraded phase allows nothing.
+        """
+        room: float | None = None
+        for phase in PHASE_VALUES:
+            snapshot = self._snapshots.get(phase) or self.phase_snapshot(phase)
+            if skip_degraded and snapshot["degraded"]:
+                return 0.0
+            budget = self._phase_budget(snapshot, is_charging)
+            if budget is None:
+                continue
+            phase_room = max(0.0, budget - used_per_phase.get(phase, 0.0))
+            room = phase_room if room is None else min(room, phase_room)
+        return None if room is None else room * len(PHASE_VALUES)
+
+    def _three_phase_reason(self) -> str:
+        """The limit reason for a three-phase battery: a degraded phase wins."""
+        for phase in PHASE_VALUES:
+            snapshot = self._snapshots.get(phase) or {}
+            if snapshot.get("degraded"):
+                return snapshot.get("reason") or "phase_degraded"
+        return "phase_limit"
 
     def _battery_power(self, coordinator: Any) -> float:
         """Read measured AC power in the controller's +charge/-discharge form."""
@@ -307,9 +373,9 @@ class PhasePowerLimiter:
             max_age_s=self.max_age_s,
         )
         battery_power = sum(
-            self._battery_power(coordinator)
+            self._battery_power(coordinator) * self._phase_share(coordinator, phase)
             for coordinator in getattr(self.controller, "coordinators", []) or []
-            if self._battery_phase(coordinator) == phase
+            if self._phase_share(coordinator, phase) > 0
         )
         return reading, battery_power
 
@@ -457,7 +523,7 @@ class PhasePowerLimiter:
         """Remember a battery whose automatic order was reduced by this guard."""
         requested = max(0.0, float(requested))
         assigned = max(0.0, min(requested, float(assigned)))
-        if phase not in PHASE_VALUES or assigned >= requested:
+        if (phase not in PHASE_VALUES and phase != PHASE_ALL) or assigned >= requested:
             self._limited_batteries.pop(coordinator, None)
             return
 
@@ -482,6 +548,19 @@ class PhasePowerLimiter:
             phase = self._battery_phase(coordinator)
             requested_power = max(0.0, float(requested))
             assigned_power = max(0.0, float(allocation.get(coordinator, 0)))
+            if self._is_three_phase(coordinator):
+                if assigned_power < requested_power:
+                    self._record_limited_battery(
+                        coordinator,
+                        PHASE_ALL,
+                        requested_power,
+                        assigned_power,
+                        is_charging,
+                        self._three_phase_reason(),
+                    )
+                else:
+                    self._limited_batteries.pop(coordinator, None)
+                continue
             if phase not in PHASE_VALUES:
                 self._limited_batteries.pop(coordinator, None)
                 continue
@@ -559,11 +638,12 @@ class PhasePowerLimiter:
         # envelope. Preserve its normal allocation so enabling phase protection
         # does not change its operation.
         for coordinator in requested_allocation:
-            if self._battery_phase(coordinator) not in PHASE_VALUES:
+            if not self._is_protected(coordinator):
                 allocation[coordinator] = max(
                     0, int(requested_allocation[coordinator])
                 )
 
+        refreshed: set[str] = set()
         for phase in PHASE_VALUES:
             phase_request = {
                 coordinator: max(0, int(power))
@@ -574,6 +654,7 @@ class PhasePowerLimiter:
                 continue
 
             snapshot = self.phase_snapshot(phase)
+            refreshed.add(phase)
             requested_total = sum(phase_request.values())
             if snapshot["degraded"]:
                 budget = self._degraded_budget(snapshot, is_charging)
@@ -599,6 +680,45 @@ class PhasePowerLimiter:
             if assigned < requested_total:
                 self._log_limit(snapshot, requested_total, assigned)
 
+        # Three-phase batteries carry a third of their power on every phase, so
+        # they get what the tightest phase leaves after the single-phase ones.
+        three_phase_request = {
+            coordinator: max(0, int(power))
+            for coordinator, power in requested_allocation.items()
+            if self._is_three_phase(coordinator)
+        }
+        if three_phase_request:
+            # Read the phases no single-phase battery refreshed this cycle.
+            for phase in PHASE_VALUES:
+                if phase not in refreshed:
+                    self.phase_snapshot(phase)
+            requested_total = sum(three_phase_request.values())
+            used = {
+                phase: float(sum(
+                    power
+                    for coordinator, power in allocation.items()
+                    if self._battery_phase(coordinator) == phase
+                ))
+                for phase in PHASE_VALUES
+            }
+            room = self._three_phase_room(used, is_charging)
+            budget = requested_total if room is None else int(room)
+            group_alloc = self._cap_group_allocation(
+                min(requested_total, budget),
+                three_phase_request,
+            )
+            allocation.update(group_alloc)
+            assigned = sum(group_alloc.values())
+            if assigned < requested_total:
+                for phase in PHASE_VALUES:
+                    snapshot = self._snapshots.get(phase) or {}
+                    if snapshot.get("reading_a") is not None:
+                        self._log_limit(
+                            snapshot,
+                            requested_total * THREE_PHASE_SHARE,
+                            assigned * THREE_PHASE_SHARE,
+                        )
+
         # Restore the normal plan's aggregate request using only spare capacity
         # on healthy phases. Existing selected batteries keep priority; additional
         # batteries are activated only when a capped phase left real overflow.
@@ -617,6 +737,27 @@ class PhasePowerLimiter:
             if remaining < self.rounding_w:
                 break
             phase = self._battery_phase(coordinator)
+            if self._is_three_phase(coordinator):
+                used = {
+                    p: float(sum(
+                        power * self._phase_share(battery, p)
+                        for battery, power in allocation.items()
+                    ))
+                    for p in PHASE_VALUES
+                }
+                room = self._three_phase_room(used, is_charging, skip_degraded=True)
+                battery_room = _round_down(
+                    self._individual_limit(coordinator, is_charging)
+                    - allocation[coordinator],
+                    self.rounding_w,
+                )
+                phase_room = remaining if room is None else _round_down(room, self.rounding_w)
+                extra = min(remaining, phase_room, battery_room)
+                if extra <= 0:
+                    continue
+                allocation[coordinator] += extra
+                remaining -= extra
+                continue
             if phase not in PHASE_VALUES:
                 battery_room = _round_down(
                     self._individual_limit(coordinator, is_charging)
@@ -633,9 +774,8 @@ class PhasePowerLimiter:
             if snapshot["degraded"]:
                 continue
             assigned_on_phase = sum(
-                power
+                power * self._phase_share(battery, phase)
                 for battery, power in allocation.items()
-                if self._battery_phase(battery) == phase
             )
             if snapshot.get("reason") == "not_configured":
                 phase_room = remaining
@@ -664,11 +804,10 @@ class PhasePowerLimiter:
         for phase, snapshot in self._snapshots.items():
             if phase not in PHASE_VALUES:
                 continue
-            assigned = sum(
-                power
+            assigned = round(sum(
+                power * self._phase_share(coordinator, phase)
                 for coordinator, power in allocation.items()
-                if self._battery_phase(coordinator) == phase
-            )
+            ))
             snapshot["assigned_power_w"] = assigned if is_charging else -assigned
 
         self._record_allocation_limits(
@@ -720,6 +859,8 @@ class PhasePowerLimiter:
             return (planned[1], 0) if is_charging else (0, planned[1])
 
         phase = self._battery_phase(coordinator)
+        if self._is_three_phase(coordinator):
+            return self._limit_three_phase_command(coordinator, requested, is_charging)
         if phase not in PHASE_VALUES:
             own_limit = _round_down(
                 self._individual_limit(coordinator, is_charging), self.rounding_w
@@ -749,10 +890,10 @@ class PhasePowerLimiter:
             )
         other_power = sum(
             self._commanded_direction_power(other, is_charging)
+            * self._phase_share(other, phase)
             for other in getattr(self.controller, "coordinators", []) or []
             if (
                 other is not coordinator
-                and self._battery_phase(other) == phase
                 and not getattr(other, "battery_manual_mode_enabled", False)
             )
         )
@@ -778,6 +919,48 @@ class PhasePowerLimiter:
                 # A degraded phase has no reading to quote; _log_state_change
                 # already reported it.
                 self._log_limit(snapshot, requested, allowed)
+        else:
+            self._limited_batteries.pop(coordinator, None)
+        return (allowed, 0) if is_charging else (0, allowed)
+
+    def _limit_three_phase_command(
+        self,
+        coordinator: Any,
+        requested: float,
+        is_charging: bool,
+    ) -> tuple[int, int]:
+        """Cap one three-phase battery's command by the tightest phase."""
+        for phase in PHASE_VALUES:
+            self.phase_snapshot(phase)
+        used = {
+            phase: sum(
+                self._commanded_direction_power(other, is_charging)
+                * self._phase_share(other, phase)
+                for other in getattr(self.controller, "coordinators", []) or []
+                if (
+                    other is not coordinator
+                    and not getattr(other, "battery_manual_mode_enabled", False)
+                )
+            )
+            for phase in PHASE_VALUES
+        }
+        room = self._three_phase_room(used, is_charging)
+        own_limit = _round_down(
+            self._individual_limit(coordinator, is_charging), self.rounding_w
+        )
+        limits = [float(requested), own_limit]
+        if room is not None:
+            limits.append(room)
+        allowed = _round_down(min(limits), self.rounding_w)
+        if room is not None and room < requested:
+            self._record_limited_battery(
+                coordinator,
+                PHASE_ALL,
+                requested,
+                allowed,
+                is_charging,
+                self._three_phase_reason(),
+            )
         else:
             self._limited_batteries.pop(coordinator, None)
         return (allowed, 0) if is_charging else (0, allowed)
@@ -846,12 +1029,17 @@ class PhasePowerLimiter:
         phases = self.all_snapshots()
         phase_batteries = {phase: [] for phase in PHASE_VALUES}
         unassigned_batteries: list[str] = []
+        three_phase_batteries: list[str] = []
         coordinators = list(getattr(self.controller, "coordinators", []) or [])
         for coordinator in coordinators:
             name = str(getattr(coordinator, "name", coordinator))
             phase = self._battery_phase(coordinator)
             if phase in phase_batteries:
                 phase_batteries[phase].append(name)
+            elif self._is_three_phase(coordinator):
+                three_phase_batteries.append(name)
+                for batteries in phase_batteries.values():
+                    batteries.append(name)
             else:
                 unassigned_batteries.append(name)
 
@@ -889,6 +1077,7 @@ class PhasePowerLimiter:
             ],
             "limited_battery_details": limited_details,
             "unassigned_batteries": unassigned_batteries,
+            "three_phase_batteries": three_phase_batteries,
             "degraded_phases": degraded_phases,
             "sensors": {
                 PHASE_SENSOR_KEYS[phase]: self._phase_settings.get(phase, (None, 0.0))[0]

@@ -4,6 +4,7 @@
 
 ### Added
 - **Sessy Plus** as its own brand (local API V2): telemetry from `/api/v2/power/status`, power limits up to 3 × 2,500 W, charge/discharge energy synthesised from battery power (the Plus has no energy counters), Battery Full/Empty/Error binary sensors, per-inverter power and live power range sensors. The Sessy dongle driver is unchanged.
+- **Three-phase batteries in the three-phase current protection**: a battery can be assigned to **L1 + L2 + L3**. The protection then counts a third of its power on every phase and caps it at three times what the tightest phase allows, so a three-phase battery such as the Sessy Plus can be used with phase protection and peak shaving.
 
 ## [2.0.0] - 2026-12-07
 
