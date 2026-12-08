@@ -2336,11 +2336,11 @@ class MarstekVenusConfigFlow(
 
     def _dhcp_coordinator(self, entry: ConfigEntry, index: int):
         """Return the live coordinator of battery *index*, or None if there is none."""
+        from .infra.battery_enablement import coordinator_at
+
         data = (self.hass.data.get(DOMAIN) or {}).get(entry.entry_id) or {}
-        coordinators = data.get("coordinators") or []
-        if index >= len(coordinators):
-            return None
-        return coordinators[index]
+        # A battery whose device is disabled has no coordinator.
+        return coordinator_at(entry, data.get("coordinators") or [], index)
 
     def _dhcp_reachability_probe(self, entry: ConfigEntry):
         """Return a callable answering whether battery *index* still responds.
