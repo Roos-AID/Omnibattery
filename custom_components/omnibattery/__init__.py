@@ -9281,6 +9281,7 @@ class ChargeDischargeController:
         }
         # Capture both directions before issuing any writes. Writing the first
         # direction must not erase the second direction's live intent.
+        last_commanded = getattr(self, "_last_commanded_net_sign", None) or {}
         for is_charging in (True, False):
             for coordinator in self.coordinators:
                 if ChargeDischargeController._is_battery_manual_owned(coordinator):
@@ -9288,7 +9289,12 @@ class ChargeDischargeController:
                 charge = getattr(coordinator, "commanded_charge_power", 0) or 0
                 discharge = getattr(coordinator, "commanded_discharge_power", 0) or 0
                 value = charge if is_charging else discharge
-                if value <= 0:
+                # Measured power only stands in for a command this session has
+                # not issued yet (after a restart). A battery the controller
+                # itself set idle stays idle: replaying its measured standby
+                # draw as a charge command made the battery draw more, which
+                # the next review replayed again, a self-feeding ramp.
+                if value <= 0 and last_commanded.get(coordinator) is None:
                     delivered = self._coordinator_delivered_power(coordinator)
                     if delivered is not None and (
                         delivered > 0 if is_charging else delivered < 0

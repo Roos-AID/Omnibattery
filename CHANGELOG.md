@@ -8,6 +8,7 @@
 
 ### Fixed
 - **A battery whose device is disabled in Home Assistant is left alone**: it is no longer set up, polled or commanded (before, only its entities were hidden and Omnibattery kept controlling it, which for example switched a Sessy back to its API strategy). Enabling or disabling the device reloads Omnibattery. Time-slot battery scopes keep pointing at the right battery.
+- **Phase protection no longer turns an idle battery's standby draw into a charge command**: after every phase-sensor update the safety review replayed the measured power of a battery the controller had set idle. A battery that draws a little standby power (a Sessy Plus draws about 70 W) was then told to charge at that power, drew more, and the next review raised it again, so the setpoint kept ramping and dropping every few seconds. Measured power now only stands in before the first command after a restart.
 
 ## [2.0.0] - 2026-12-07
 

@@ -892,3 +892,54 @@ def test_battery_forms_offer_and_accept_the_three_phase_assignment():
     assert values == [PHASE_UNASSIGNED, PHASE_L1, PHASE_L2, PHASE_L3, PHASE_ALL]
     assert _field.default() == PHASE_ALL
     assert _phase_assignment_is_valid(PHASE_ALL)
+
+
+def _review_controller(battery, last_commanded):
+    calls = []
+
+    async def _set_battery_power(coordinator, charge, discharge):
+        calls.append((coordinator, charge, discharge))
+
+    controller = SimpleNamespace(
+        coordinators=[battery],
+        _phase_power_limiter=SimpleNamespace(enabled=True),
+        _power_distribution=SimpleNamespace(
+            _distribute_power_by_limits=lambda total, selected, is_charging: {
+                selected[0]: total
+            },
+        ),
+        _coordinator_delivered_power=FakeController._coordinator_delivered_power,
+        _set_battery_power=_set_battery_power,
+        _phase_safety_pending=True,
+        _last_commanded_net_sign=last_commanded,
+        grid_charging_active=False,
+    )
+    controller._signed_power_from_allocations = (
+        lambda charging, discharging: ChargeDischargeController._signed_power_from_allocations(
+            controller, charging, discharging
+        )
+    )
+    return controller, calls
+
+
+def test_phase_safety_review_does_not_replay_standby_draw_of_idle_battery():
+    """A battery commanded idle that draws standby power is not told to charge."""
+    battery = FakeCoordinator("3-phase battery", PHASE_ALL)
+    battery.data = {"battery_power": 74}
+    controller, calls = _review_controller(battery, {battery: 0})
+
+    asyncio.run(ChargeDischargeController._apply_phase_safety_review(controller))
+
+    assert calls == []
+    assert controller._phase_safety_pending is False
+
+
+def test_phase_safety_review_replays_measured_power_before_first_command():
+    """After a restart (no command yet) measured power still stands in."""
+    battery = FakeCoordinator("L1 battery", PHASE_L1)
+    battery.data = {"battery_power": 900}
+    controller, calls = _review_controller(battery, {})
+
+    asyncio.run(ChargeDischargeController._apply_phase_safety_review(controller))
+
+    assert calls == [(battery, 900.0, 0)]
