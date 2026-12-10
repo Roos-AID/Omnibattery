@@ -154,7 +154,7 @@
           "brand": "Marque de la batterie"
         },
         "data_description": {
-          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP."
+          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP. Sessy Plus: local HTTP (API V2)."
         }
       },
       "battery_connection": {
@@ -707,6 +707,12 @@
         "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
         "data_description": {"name": "Nom descriptif permettant identifier cette batterie", "host": "Adresse IP du dispositif Sessy sur le réseau local", "port": "Port HTTP (80 par défaut)", "username": "Nom d’utilisateur local imprimé sur le dongle Sessy", "password": "Mot de passe local imprimé sur le dongle Sessy"}
       },
+      "reconfigure_battery_sessy_plus": {
+        "title": "Reconfigure battery {battery_num} — Connection (Sessy Plus)",
+        "description": "Update connection details for the Sessy Plus battery {battery_num}. All other settings are preserved.",
+        "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
+        "data_description": {"name": "Descriptive name to identify this battery", "host": "IP address of the Sessy Plus on your local network", "port": "HTTP port (default 80)", "username": "Local username of the Sessy Plus", "password": "Local password of the Sessy Plus"}
+      },
       "reconfigure_battery_indevolt": {
         "title": "Reconfigurer la batterie {battery_num} — Connexion (Indevolt)",
         "description": "Mettez à jour les paramètres de connexion de la batterie Indevolt {battery_num}. Les autres réglages sont conservés.",
@@ -858,6 +864,12 @@
         "description": "Saisissez les informations de connexion et les identifiants locaux imprimés sur le dongle Sessy de la batterie {battery_num}.",
         "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
         "data_description": {"name": "Nom descriptif permettant identifier cette batterie", "host": "Adresse IP du dispositif Sessy sur le réseau local", "port": "Port HTTP (80 par défaut)", "username": "Nom d’utilisateur local imprimé sur le dongle Sessy", "password": "Mot de passe local imprimé sur le dongle Sessy"}
+      },
+      "battery_connection_sessy_plus": {
+        "title": "Configure battery {battery_num} — Connection (Sessy Plus)",
+        "description": "Enter the IP address and the local credentials of the Sessy Plus for battery {battery_num}. Omnibattery uses the local API V2 and checks that the device is a Sessy Plus (serial number starting with S).",
+        "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
+        "data_description": {"name": "Descriptive name to identify this battery", "host": "IP address of the Sessy Plus on your local network", "port": "HTTP port (default 80)", "username": "Local username of the Sessy Plus", "password": "Local password of the Sessy Plus"}
       },
       "battery_connection_indevolt": {
         "title": "Configurer la batterie {battery_num} — Connexion (Indevolt)",
@@ -1115,7 +1127,7 @@
           "brand": "Marque de la batterie"
         },
         "data_description": {
-          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP."
+          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP. Sessy Plus: local HTTP (API V2)."
         }
       },
       "battery_connection": {
@@ -1628,6 +1640,12 @@
         "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
         "data_description": {"name": "Nom descriptif permettant identifier cette batterie", "host": "Adresse IP du dispositif Sessy sur le réseau local", "port": "Port HTTP (80 par défaut)", "username": "Nom d’utilisateur local imprimé sur le dongle Sessy", "password": "Mot de passe local imprimé sur le dongle Sessy"}
       },
+      "battery_connection_sessy_plus": {
+        "title": "Configure battery {battery_num} — Connection (Sessy Plus)",
+        "description": "Modify the connection details and local credentials for the Sessy Plus battery {battery_num}.",
+        "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
+        "data_description": {"name": "Descriptive name to identify this battery", "host": "IP address of the Sessy Plus on your local network", "port": "HTTP port (default 80)", "username": "Local username of the Sessy Plus", "password": "Local password of the Sessy Plus"}
+      },
       "battery_connection_indevolt": {
         "title": "Configurer la batterie {battery_num} — Connexion (Indevolt)",
         "description": "Modifiez les paramètres de connexion de la batterie Indevolt {battery_num}.",
@@ -1800,7 +1818,7 @@
       }
     },
     "battery_phase": {
-      "options": {"unassigned": "Non assignée", "l1": "L1", "l2": "L2", "l3": "L3"}
+      "options": {"unassigned": "Non assignée", "l1": "L1", "l2": "L2", "l3": "L3", "l123": "L1 + L2 + L3"}
     },
     "weekday": {
       "options": {
@@ -3031,7 +3049,8 @@
           "unassigned": "Non assignée",
           "l1": "L1",
           "l2": "L2",
-          "l3": "L3"
+          "l3": "L3",
+          "l123": "L1 + L2 + L3"
         }
       },
       "autonomous_operating_mode": {

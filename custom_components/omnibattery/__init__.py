@@ -4118,11 +4118,16 @@ class ChargeDischargeController:
         )
 
     def _slot_battery_key(self, coordinator) -> str | None:
-        """Return 'battery_<N>' for this coordinator's index, or None if unknown."""
-        try:
-            idx = self.coordinators.index(coordinator)
-        except ValueError:
+        """Return 'battery_<N>' for this coordinator's index, or None if unknown.
+
+        N follows the configured battery list, which keeps its order when a
+        battery with a disabled device is left out of ``self.coordinators``.
+        """
+        if coordinator not in self.coordinators:
             return None
+        idx = getattr(coordinator, "battery_index", None)
+        if not isinstance(idx, int):
+            idx = self.coordinators.index(coordinator)
         return f"battery_{idx + 1}"
 
     def _slot_battery_limits(self, slot: dict, coordinator) -> dict:
@@ -9276,6 +9281,7 @@ class ChargeDischargeController:
         }
         # Capture both directions before issuing any writes. Writing the first
         # direction must not erase the second direction's live intent.
+        last_commanded = getattr(self, "_last_commanded_net_sign", None) or {}
         for is_charging in (True, False):
             for coordinator in self.coordinators:
                 if ChargeDischargeController._is_battery_manual_owned(coordinator):
@@ -9283,7 +9289,12 @@ class ChargeDischargeController:
                 charge = getattr(coordinator, "commanded_charge_power", 0) or 0
                 discharge = getattr(coordinator, "commanded_discharge_power", 0) or 0
                 value = charge if is_charging else discharge
-                if value <= 0:
+                # Measured power only stands in for a command this session has
+                # not issued yet (after a restart). A battery the controller
+                # itself set idle stays idle: replaying its measured standby
+                # draw as a charge command made the battery draw more, which
+                # the next review replayed again, a self-feeding ramp.
+                if value <= 0 and last_commanded.get(coordinator) is None:
                     delivered = self._coordinator_delivered_power(coordinator)
                     if delivered is not None and (
                         delivered > 0 if is_charging else delivered < 0
@@ -12536,7 +12547,9 @@ async def _setup_batteries_per_link(batteries, setup_battery):
             with contextlib.suppress(Exception):
                 await coordinator.disconnect()
         raise failure
-    return [ready[i] for i in sorted(ready)]
+    # ``setup_battery`` returns None for a battery it leaves out (its device
+    # is disabled): it gets no coordinator.
+    return [ready[i] for i in sorted(ready) if ready[i] is not None]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -12620,7 +12633,25 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, opened: li
     # battery; publishing it would merge them into one registry device.
     entry_macs = publishable_macs(entry.data["batteries"])
 
+    from homeassistant.helpers import device_registry as dr
+    from .infra.battery_enablement import (
+        battery_device_disabled,
+        device_enablement_changed,
+    )
+
+    dev_reg = dr.async_get(hass)
+
     async def _setup_battery(battery_index, battery_config):
+        if battery_device_disabled(dev_reg, entry.entry_id, battery_config):
+            # A disabled device means "leave this battery alone": no connection,
+            # no polling and no commands, not just hidden entities.
+            _LOGGER.info(
+                "Battery %s at %s:%s is not set up: its device is disabled",
+                battery_config[CONF_NAME],
+                battery_config.get(CONF_HOST),
+                battery_config.get(CONF_PORT),
+            )
+            return None
         coordinator = MarstekVenusDataUpdateCoordinator(
             hass,
             battery_config,
@@ -12629,6 +12660,8 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, opened: li
             backup_discharge_store_key=f"{entry.entry_id}:{battery_index}",
             mac=entry_macs[battery_index],
         )
+        # Position in the configured battery list (time-slot keys battery_<N>).
+        coordinator.battery_index = battery_index
         # Physical phase is metadata for the safety limiter only.  It is never
         # used as an input to the global Grid 0 controller.
         coordinator.phase = normalize_battery_phase(
@@ -13119,6 +13152,22 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, opened: li
     controller._predictive_balance_fingerprint = controller.predictive_balance_fingerprint()
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    @callback
+    def _device_registry_updated(event) -> None:
+        """Reload when a battery's device is enabled or disabled."""
+        device = dev_reg.async_get(event.data.get("device_id"))
+        if device_enablement_changed(event.data, device, entry.entry_id):
+            _LOGGER.info(
+                "Battery device %s was %s; reloading Omnibattery",
+                device.name,
+                "disabled" if device.disabled_by is not None else "enabled",
+            )
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _device_registry_updated)
+    )
 
     # Home Assistant does not unload the entries when it stops, and a battery
     # left in NOM would go on regulating with nobody watching the excluded

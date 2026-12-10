@@ -187,5 +187,7 @@ def live_coordinator(flow: Any, entry: ConfigEntry | None, index: int) -> Any | 
         return None
     data = (getattr(flow.hass, "data", None) or {}).get(DOMAIN) or {}
     data = data.get(getattr(entry, "entry_id", None)) or {}
-    coordinators = data.get("coordinators") or []
-    return coordinators[index] if index < len(coordinators) else None
+    from ..infra.battery_enablement import coordinator_at
+
+    # A battery whose device is disabled has no coordinator.
+    return coordinator_at(entry, data.get("coordinators") or [], index)

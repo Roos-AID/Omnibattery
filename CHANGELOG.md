@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Sessy Plus** as its own brand (local API V2): telemetry from `/api/v2/power/status`, power limits up to 3 × 2,500 W, charge/discharge energy synthesised from battery power (the Plus has no energy counters), Battery Full/Empty/Error binary sensors, per-inverter power and live power range sensors. The Sessy dongle driver is unchanged.
+- **Three-phase batteries in the three-phase current protection**: a battery can be assigned to **L1 + L2 + L3**. The protection then counts a third of its power on every phase and caps it at three times what the tightest phase allows, so a three-phase battery such as the Sessy Plus can be used with phase protection and peak shaving.
+
+### Fixed
+- **A battery whose device is disabled in Home Assistant is left alone**: it is no longer set up, polled or commanded (before, only its entities were hidden and Omnibattery kept controlling it, which for example switched a Sessy back to its API strategy). Enabling or disabling the device reloads Omnibattery. Time-slot battery scopes keep pointing at the right battery.
+- **Phase protection no longer turns an idle battery's standby draw into a charge command**: after every phase-sensor update the safety review replayed the measured power of a battery the controller had set idle. A battery that draws a little standby power (a Sessy Plus draws about 70 W) was then told to charge at that power, drew more, and the next review raised it again, so the setpoint kept ramping and dropping every few seconds. Measured power now only stands in before the first command after a restart.
+
 ## [2.0.0] - 2026-12-07
 
 > [!WARNING]
