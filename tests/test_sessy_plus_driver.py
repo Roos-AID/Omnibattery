@@ -306,3 +306,72 @@ async def test_options_flow_rejects_a_failed_plus_probe(monkeypatch):
     )
     assert form["step_id"] == "battery_connection_sessy_plus"
     assert form["errors"] == {"base": "cannot_connect"}
+
+
+# --------------------------------------------------------------------------- #
+# Per-phase (distributed) setpoint
+# --------------------------------------------------------------------------- #
+
+def test_capabilities_declare_a_setpoint_per_phase():
+    caps = SessyPlusDriver("plus.local", session=MagicMock(closed=False)).capabilities
+    assert caps.per_phase_setpoint is True
+    assert caps.per_phase_max_power_w == 2500
+    dongle = SessyLocalDriver("sessy.local", session=MagicMock(closed=False)).capabilities
+    assert dongle.per_phase_setpoint is False
+
+
+@pytest.mark.asyncio
+async def test_phase_split_is_sent_as_distributed_setpoint_in_sessy_sign():
+    session = _session()
+    driver = SessyPlusDriver("plus.local", session=session)
+    result = await driver.apply_setpoint(
+        4000, read_back=False, phase_split={"l1": 2500, "l2": 1000, "l3": 500}
+    )
+    assert result.ok and result.net_power_w == 4000
+    assert session.post.call_args_list[0].kwargs["json"] == {"strategy": "POWER_STRATEGY_API"}
+    assert session.post.call_args_list[1].kwargs["json"] == {"distributed": [
+        {"inverter_index": 0, "setpoint": -2500},
+        {"inverter_index": 1, "setpoint": -1000},
+        {"inverter_index": 2, "setpoint": -500},
+    ]}
+    assert result.applied["power_setpoint"] == -4000
+    assert result.applied["plus_inverter3_setpoint"] == -500
+
+
+@pytest.mark.asyncio
+async def test_distributed_setpoint_follows_the_reported_inverter_phases():
+    status = copy.deepcopy(V2_STATUS)
+    # Wired the other way round: inverter 0 on L3, inverter 2 on L1.
+    status["sessy"]["inverters"][0]["phase"] = 3
+    status["sessy"]["inverters"][2]["phase"] = 1
+    session = _session((200, status))
+    driver = SessyPlusDriver("plus.local", session=session)
+    await driver.read_telemetry(["battery_power"])
+
+    await driver.apply_setpoint(
+        -1500, read_back=False, phase_split={"l1": -1000, "l2": -500, "l3": 0}
+    )
+    body = session.post.call_args_list[1].kwargs["json"]
+    assert body == {"distributed": [
+        {"inverter_index": 0, "setpoint": 0},
+        {"inverter_index": 1, "setpoint": 500},
+        {"inverter_index": 2, "setpoint": 1000},
+    ]}
+
+
+@pytest.mark.asyncio
+async def test_without_a_split_the_plain_total_is_sent():
+    session = _session()
+    await SessyPlusDriver("plus.local", session=session).apply_setpoint(
+        0, read_back=False, phase_split={"l1": 100, "l2": 100, "l3": 100}
+    )
+    assert session.post.call_args_list[1].kwargs["json"] == {"setpoint": 0}
+
+
+def test_per_phase_power_and_setpoints_in_omnibattery_sign():
+    driver = SessyPlusDriver("plus.local", session=MagicMock(closed=False))
+    data = parse_power_status(V2_STATUS)
+    assert driver.phase_powers_w(data) == {"l1": 1003, "l2": 1005, "l3": 1005}
+    assert driver.phase_setpoints_w(data) == {"l1": 1000, "l2": 1000, "l3": 1000}
+    assert driver.phase_setpoints_w({}) is None
+    assert "plus_inverter1_setpoint" in driver.control_dependency_keys

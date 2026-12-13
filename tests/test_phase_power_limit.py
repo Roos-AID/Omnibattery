@@ -943,3 +943,97 @@ def test_phase_safety_review_replays_measured_power_before_first_command():
     asyncio.run(ChargeDischargeController._apply_phase_safety_review(controller))
 
     assert calls == [(battery, 900.0, 0)]
+
+
+# --------------------------------------------------------------------------- #
+# Three-phase battery with a setpoint per phase
+# --------------------------------------------------------------------------- #
+
+class _PerPhaseDriver(_FakeMarstekDriver):
+    def __init__(self, powers=None):
+        super().__init__()
+        self._powers = powers
+
+    @property
+    def capabilities(self):
+        return SimpleNamespace(per_phase_setpoint=True, per_phase_max_power_w=2500)
+
+    def phase_powers_w(self, data):
+        return self._powers
+
+
+def _per_phase_battery(powers=None):
+    plus = FakeCoordinator("Plus", PHASE_ALL, max_power=7500)
+    plus.driver = _PerPhaseDriver(powers)
+    plus.phase_split_w = None
+    return plus
+
+
+def test_per_phase_battery_fills_each_phase_up_to_its_room():
+    now = datetime.now(timezone.utc)
+    plus = _per_phase_battery()
+    # L1 has 5 A left = 1035 W; L2 and L3 are capped by the 2,500 W inverters.
+    limiter = _limiter(_healthy_states(now, l1=20), [plus])
+
+    allocation = limiter.limit_allocation({plus: 7500}, True, [plus])
+
+    assert allocation == {plus: 6035}
+    assert plus.phase_split_w == {PHASE_L1: 1035, PHASE_L2: 2500, PHASE_L3: 2500}
+    assert limiter._snapshots[PHASE_L1]["assigned_power_w"] == 1035
+    assert limiter.diagnostics()["three_phase_splits"]["Plus"][PHASE_L2] == 2500
+
+
+def test_per_phase_battery_splits_evenly_with_room_everywhere():
+    now = datetime.now(timezone.utc)
+    plus = _per_phase_battery()
+    limiter = _limiter(_healthy_states(now), [plus])
+
+    assert limiter.limit_allocation({plus: 3000}, False, [plus]) == {plus: 3000}
+    assert plus.phase_split_w == {PHASE_L1: -1000, PHASE_L2: -1000, PHASE_L3: -1000}
+
+
+def test_per_phase_battery_skips_a_degraded_phase_when_charging():
+    now = datetime.now(timezone.utc)
+    plus = _per_phase_battery()
+    states = _healthy_states(now)
+    states["sensor.l2"] = _state("unavailable", now=now)
+    limiter = _limiter(states, [plus])
+
+    assert limiter.limit_allocation({plus: 3000}, True, [plus]) == {plus: 3000}
+    assert plus.phase_split_w == {PHASE_L1: 1500, PHASE_L2: 0, PHASE_L3: 1500}
+
+
+def test_per_phase_battery_shares_a_phase_with_a_single_phase_battery():
+    now = datetime.now(timezone.utc)
+    l1 = FakeCoordinator("L1 battery", PHASE_L1)
+    plus = _per_phase_battery()
+    limiter = _limiter(_healthy_states(now, l1=20), [l1, plus])
+
+    allocation = limiter.limit_allocation({l1: 1000, plus: 6000}, True, [l1, plus])
+
+    assert allocation[l1] == 1000
+    # 35 W left on L1, 2,500 W each on L2 and L3.
+    assert allocation[plus] == 5035
+    assert plus.phase_split_w[PHASE_L1] == 35
+
+
+def test_per_phase_battery_uses_its_measured_per_phase_power():
+    now = datetime.now(timezone.utc)
+    # 2,070 W (10 A) on L1 only: an equal third would be wrong.
+    plus = _per_phase_battery({PHASE_L1: 2070, PHASE_L2: 0, PHASE_L3: 0})
+    plus.data["battery_power"] = 2070
+    limiter = _limiter(_healthy_states(now, l1=20, l2=5), [plus])
+
+    assert limiter.phase_snapshot(PHASE_L1)["base_a"] == pytest.approx(10.0)
+    assert limiter.phase_snapshot(PHASE_L2)["base_a"] == pytest.approx(5.0)
+
+
+def test_single_command_for_per_phase_battery_gets_a_split():
+    now = datetime.now(timezone.utc)
+    plus = _per_phase_battery()
+    limiter = _limiter(_healthy_states(now, l3=20), [plus])
+
+    assert limiter.limit_single_command(plus, 6000, 0) == (6000, 0)
+    assert sum(plus.phase_split_w.values()) == 6000
+    assert plus.phase_split_w[PHASE_L3] == 1035
+    assert {plus.phase_split_w[PHASE_L1], plus.phase_split_w[PHASE_L2]} == {2482, 2483}

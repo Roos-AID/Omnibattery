@@ -513,6 +513,8 @@ HIGH_SOC_CHARGE_TAPER_GRACE_S = 45 * 60
 # the bus-load skip-write trust the matching set-points. Set above standby self-draw
 # / metering noise so a resting battery doesn't trigger needless writes.
 IDLE_RUNAWAY_POWER_W = 100
+# Per-phase setpoint difference (W) below which a changed split is not rewritten.
+PHASE_SPLIT_TOLERANCE_W = 10
 
 # A battery freshly commanded from a move into idle is still ramping down while
 # battery_power telemetry lags (actuator settle ~3-4 s + poll grain ~3 s), so

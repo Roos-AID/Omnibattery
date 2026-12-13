@@ -234,6 +234,7 @@ from .const import (
     HIGH_SOC_CHARGE_TAPER_FLOOR,
     HIGH_SOC_CHARGE_TAPER_GRACE_S,
     IDLE_RUNAWAY_POWER_W,
+    PHASE_SPLIT_TOLERANCE_W,
     IDLE_RUNAWAY_GRACE_S,
     DISCHARGE_MIN_SOC_REENTRY_MARGIN,
     MIN_CHARGE_HYSTERESIS_PERCENT,
@@ -8145,7 +8146,12 @@ class ChargeDischargeController:
             readback_latency_s <= HOT_PATH_READBACK_MAX_LATENCY_S
         )
         current_net = coordinator.driver.net_power_from_data(data)
-        if not force_write and current_net is not None and current_net == net_power:
+        if (
+            not force_write
+            and current_net is not None
+            and current_net == net_power
+            and not ChargeDischargeController._phase_split_changed(coordinator)
+        ):
             skip_write = True
             if net_power == 0:
                 # Commanded idle but the battery is actually discharging means it
@@ -8754,6 +8760,31 @@ class ChargeDischargeController:
                     self._active_discharge_batteries.remove(coordinator)
                 stopped = True
         return stopped
+
+    @staticmethod
+    def _phase_split_changed(coordinator) -> bool:
+        """Whether a pending per-phase split differs from what the battery applies.
+
+        Only for a battery that takes a setpoint per phase: the same total can
+        still move power between phases, which the skip-write check on the
+        total alone would miss.
+        """
+        split = getattr(coordinator, "phase_split_w", None)
+        if not split:
+            return False
+        try:
+            if coordinator.driver.capabilities.per_phase_setpoint is not True:
+                return False
+            current = coordinator.driver.phase_setpoints_w(coordinator.data or {})
+        except (AttributeError, TypeError, ValueError):
+            return False
+        if not current:
+            return True
+        return any(
+            abs(float(value) - float(current.get(phase, 0) or 0))
+            > PHASE_SPLIT_TOLERANCE_W
+            for phase, value in split.items()
+        )
 
     @staticmethod
     def _coordinator_delivered_power(coordinator):
