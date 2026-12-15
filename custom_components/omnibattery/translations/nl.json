@@ -1997,6 +1997,23 @@
       }
     },
     "sensor": {
+      "plus_inverter1_power": {"name": "Omvormer 1 vermogen"},
+      "plus_inverter1_setpoint": {"name": "Omvormer 1 setpoint"},
+      "inverter_1_charging_energy": {"name": "Omvormer 1 laadenergie"},
+      "inverter_1_discharging_energy": {"name": "Omvormer 1 ontlaadenergie"},
+      "pv_energy_l1": {"name": "PV-energie L1"},
+      "plus_inverter2_power": {"name": "Omvormer 2 vermogen"},
+      "plus_inverter2_setpoint": {"name": "Omvormer 2 setpoint"},
+      "inverter_2_charging_energy": {"name": "Omvormer 2 laadenergie"},
+      "inverter_2_discharging_energy": {"name": "Omvormer 2 ontlaadenergie"},
+      "pv_energy_l2": {"name": "PV-energie L2"},
+      "plus_inverter3_power": {"name": "Omvormer 3 vermogen"},
+      "plus_inverter3_setpoint": {"name": "Omvormer 3 setpoint"},
+      "inverter_3_charging_energy": {"name": "Omvormer 3 laadenergie"},
+      "inverter_3_discharging_energy": {"name": "Omvormer 3 ontlaadenergie"},
+      "pv_energy_l3": {"name": "PV-energie L3"},
+      "plus_power_range_start": {"name": "Vermogensbereik begin"},
+      "plus_power_range_end": {"name": "Vermogensbereik eind"},
       "max_cell_voltage_pack_id": {
         "name": "Pack hoogste celspanning"
       },
@@ -2975,6 +2992,11 @@
       }
     },
     "binary_sensor": {
+      "plus_battery_full": {"name": "Batterij vol"},
+      "plus_battery_empty": {"name": "Batterij leeg"},
+      "plus_standby": {"name": "Stand-by"},
+      "plus_error": {"name": "Fout"},
+      "plus_grid_directives_active": {"name": "Netrichtlijnen actief"},
       "dispatch_active": {
         "name": "Dispatch actief"
       },

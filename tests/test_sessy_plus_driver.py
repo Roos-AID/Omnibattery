@@ -16,6 +16,7 @@ from custom_components.omnibattery.drivers import registry
 from custom_components.omnibattery.drivers.sessy import SessyLocalDriver
 from custom_components.omnibattery.drivers.sessy_plus import (
     SessyPlusDriver,
+    parse_energy_status,
     parse_power_status,
 )
 from custom_components.omnibattery.infra.coordinator import (
@@ -193,6 +194,7 @@ async def test_probe_accepts_only_a_plus_serial(monkeypatch):
         session = _session(
             (200, {"strategy": "POWER_STRATEGY_NOM"}),
             (200, V2_STATUS),
+            (404, None),
             (200, {"self_serial": serial}),
         )
         original_init = SessyPlusDriver.__init__
@@ -375,3 +377,77 @@ def test_per_phase_power_and_setpoints_in_omnibattery_sign():
     assert driver.phase_setpoints_w(data) == {"l1": 1000, "l2": 1000, "l3": 1000}
     assert driver.phase_setpoints_w({}) is None
     assert "plus_inverter1_setpoint" in driver.control_dependency_keys
+
+
+# --------------------------------------------------------------------------- #
+# Energy counters (/api/v2/energy/status, firmware from December 2026)
+# --------------------------------------------------------------------------- #
+
+V2_ENERGY = {
+    "status": "ok",
+    "solar_energy": {
+        "phase1": {"import_wh": 0, "export_wh": 6486},
+        "phase2": {"import_wh": 0, "export_wh": 0},
+        "phase3": {"import_wh": 0, "export_wh": 0},
+    },
+    "backup_energy": {f"phase{p}": {"import_wh": 0, "export_wh": 0} for p in (1, 2, 3)},
+    "sessy_energy": {
+        "inverter1": {"import_wh": 13053, "export_wh": 9333},
+        "inverter2": {"import_wh": 8822, "export_wh": 8053},
+        "inverter3": {"import_wh": 18246, "export_wh": 9922},
+    },
+}
+
+
+def test_energy_status_sums_the_inverter_meters():
+    parsed = parse_energy_status(V2_ENERGY)
+    assert parsed["total_charging_energy"] == 13053 + 8822 + 18246
+    assert parsed["total_discharging_energy"] == 9333 + 8053 + 9922
+    assert parsed["inverter_2_charging_energy"] == 8822
+    assert parsed["inverter_3_discharging_energy"] == 9922
+    assert parsed["pv_energy_l1"] == 6486
+
+
+def test_energy_total_is_left_out_when_an_inverter_is_missing():
+    body = copy.deepcopy(V2_ENERGY)
+    del body["sessy_energy"]["inverter2"]
+    parsed = parse_energy_status(body)
+    assert "total_charging_energy" not in parsed
+    assert parsed["inverter_1_charging_energy"] == 13053
+
+
+def _connecting_driver(energy_response):
+    session = _session(
+        (200, {"strategy": "POWER_STRATEGY_API"}),
+        (200, V2_STATUS),
+        energy_response,
+    )
+    return SessyPlusDriver("plus.local", session=session, username="u", password="p"), session
+
+
+@pytest.mark.asyncio
+async def test_connect_switches_to_firmware_energy_counters():
+    driver, session = _connecting_driver((200, V2_ENERGY))
+    assert driver.capabilities.has_energy_counters is False
+
+    assert await driver.connect() is True
+
+    assert driver.capabilities.has_energy_counters is True
+    assert driver.capabilities.per_phase_setpoint is True  # the rest is kept
+    keys = {d["key"] for d in driver.sensor_definitions}
+    assert {"total_charging_energy", "inverter_1_charging_energy", "pv_energy_l3"} <= keys
+    assert any("total_charging_energy" in group.keys for group in driver.read_groups)
+
+    session.get.side_effect = [_Context(_Response(200, V2_ENERGY))]
+    snapshot = await driver.read_telemetry(["total_charging_energy", "total_discharging_energy"])
+    assert snapshot == {"total_charging_energy": 40121, "total_discharging_energy": 27308}
+
+
+@pytest.mark.asyncio
+async def test_older_firmware_keeps_integrating_power():
+    driver, _ = _connecting_driver((404, None))
+
+    assert await driver.connect() is True
+
+    assert driver.capabilities.has_energy_counters is False
+    assert "total_charging_energy" not in {d["key"] for d in driver.sensor_definitions}

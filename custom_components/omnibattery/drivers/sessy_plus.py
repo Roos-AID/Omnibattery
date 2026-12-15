@@ -26,10 +26,19 @@ phases by their room and sends it distributed. Without a split it sends the
 plain total and the firmware divides it (small totals then land on one
 inverter). Each inverter reports its phase (1..3) in the V2 status, which maps
 an inverter index to L1, L2 or L3.
+
+Energy: firmware from December 2026 serves ``/api/v2/energy/status`` with
+lifetime ``import_wh`` (charge) and ``export_wh`` (discharge) per inverter and
+the PV energy per phase. When the driver finds it on connect it reports
+``has_energy_counters`` and reads those totals, like the dongle's
+``/api/v1/energy/status``; on older firmware (HTTP 404) Omnibattery keeps
+integrating battery power instead.
 """
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import logging
 from typing import Any, Optional
 
@@ -40,12 +49,15 @@ from .base import (
     SetpointResult,
     TelemetrySnapshot,
 )
-from .sessy import _API_STRATEGY, SessyLocalDriver
+import aiohttp
+
+from .sessy import _API_STRATEGY, _HTTP_TIMEOUT, SessyLocalDriver
 from .sessy_plus_flow import SESSY_PLUS_SETUP
 
 _LOGGER = logging.getLogger(__name__)
 
 _STATUS_PATH = "/api/v2/power/status"
+_ENERGY_PATH = "/api/v2/energy/status"
 _SYSTEM_INFO_PATH = "/api/v1/system/info"
 _SERIAL_PREFIX = "S"
 _INVERTER_COUNT = 3
@@ -112,6 +124,25 @@ _INVERTER_KEYS = frozenset(
     for kind in ("power", "setpoint")
 )
 _DEVICE_INFO_KEYS = frozenset({"wifi_signal_strength", "software_version"})
+
+_ENERGY_SENSOR = {"unit": "kWh", "device_class": "energy", "state_class": "total_increasing",
+                  "scale": 0.001, "precision": 3, "scan_interval": "low"}
+# Only defined once the firmware is found to serve /api/v2/energy/status.
+ENERGY_SENSOR_DEFINITIONS = [
+    {"key": "total_charging_energy", "name": "Total Charging Energy", **_ENERGY_SENSOR, "enabled_by_default": True},
+    {"key": "total_discharging_energy", "name": "Total Discharging Energy", **_ENERGY_SENSOR, "enabled_by_default": True},
+    *[
+        {"key": f"inverter_{i}_{direction}_energy", "name": f"Inverter {i} {label} Energy",
+         **_ENERGY_SENSOR, "category": "diagnostic", "enabled_by_default": False}
+        for i in range(1, _INVERTER_COUNT + 1)
+        for direction, label in (("charging", "Charging"), ("discharging", "Discharging"))
+    ],
+    *[
+        {"key": f"pv_energy_l{p}", "name": f"PV Energy L{p}", **_ENERGY_SENSOR, "enabled_by_default": False}
+        for p in range(1, _INVERTER_COUNT + 1)
+    ],
+]
+_ENERGY_KEYS = frozenset(d["key"] for d in ENERGY_SENSOR_DEFINITIONS)
 
 
 def _number(value: Any) -> Optional[float]:
@@ -184,6 +215,43 @@ def parse_power_status(status: dict) -> dict:
     return snapshot
 
 
+def parse_energy_status(body: dict) -> dict:
+    """Map a ``/api/v2/energy/status`` body to Omnibattery keys (Wh).
+
+    ``sessy_energy.inverterN`` counts what inverter N took from the grid
+    (``import_wh``, charging) and fed back (``export_wh``, discharging), like
+    the dongle's ``sessy_energy`` meter; the totals are their sums.
+    """
+    snapshot: dict[str, Any] = {}
+    sessy = body.get("sessy_energy")
+    if isinstance(sessy, dict):
+        charged, discharged = [], []
+        for i in range(1, _INVERTER_COUNT + 1):
+            meter = sessy.get(f"inverter{i}")
+            if not isinstance(meter, dict):
+                continue
+            imported, exported = _number(meter.get("import_wh")), _number(meter.get("export_wh"))
+            if imported is not None:
+                snapshot[f"inverter_{i}_charging_energy"] = imported
+                charged.append(imported)
+            if exported is not None:
+                snapshot[f"inverter_{i}_discharging_energy"] = exported
+                discharged.append(exported)
+        # Only a complete set: a missing inverter must not make the total drop.
+        if len(charged) == _INVERTER_COUNT:
+            snapshot["total_charging_energy"] = sum(charged)
+        if len(discharged) == _INVERTER_COUNT:
+            snapshot["total_discharging_energy"] = sum(discharged)
+    solar = body.get("solar_energy")
+    if isinstance(solar, dict):
+        for p in range(1, _INVERTER_COUNT + 1):
+            phase = solar.get(f"phase{p}")
+            value = _number(phase.get("export_wh")) if isinstance(phase, dict) else None
+            if value is not None:
+                snapshot[f"pv_energy_l{p}"] = value
+    return snapshot
+
+
 def inverter_phases(status: dict) -> dict[int, str]:
     """Inverter index -> phase ("l1".."l3") as the V2 status reports it."""
     phases: dict[int, str] = {}
@@ -239,6 +307,7 @@ class SessyPlusDriver(SessyLocalDriver):
             per_phase_setpoint=True,
             per_phase_max_power_w=_INVERTER_MAX_POWER_W)
         self._inverter_phases: dict[int, str] = dict(_DEFAULT_INVERTER_PHASES)
+        self._energy_counters = False
         self._read_groups = [
             ReadGroup("high", tuple(sorted(_POWER_KEYS))),
             ReadGroup("low", tuple(sorted(_DEVICE_INFO_KEYS))),
@@ -247,11 +316,48 @@ class SessyPlusDriver(SessyLocalDriver):
     @property
     def model_label(self) -> Optional[str]: return "Sessy Plus"
     @property
-    def sensor_definitions(self) -> list[dict]: return SENSOR_DEFINITIONS
+    def sensor_definitions(self) -> list[dict]:
+        return SENSOR_DEFINITIONS + (ENERGY_SENSOR_DEFINITIONS if self._energy_counters else [])
     @property
     def binary_sensor_definitions(self) -> list[dict]: return BINARY_SENSOR_DEFINITIONS
     @property
-    def all_definitions(self) -> list[dict]: return SENSOR_DEFINITIONS + BINARY_SENSOR_DEFINITIONS
+    def all_definitions(self) -> list[dict]: return self.sensor_definitions + BINARY_SENSOR_DEFINITIONS
+
+    async def connect(self) -> bool:
+        connected = await super().connect()
+        if connected and not self._energy_counters:
+            energy = await self._probe_energy()
+            if isinstance(energy, dict) and parse_energy_status(energy).keys() >= {
+                "total_charging_energy", "total_discharging_energy"
+            }:
+                self._enable_energy_counters()
+        return connected
+
+    async def _probe_energy(self) -> Optional[dict]:
+        """GET the energy endpoint once, quietly: older firmware answers 404."""
+        try:
+            async with self._ensure_session().get(
+                self._base_url + _ENERGY_PATH, timeout=_HTTP_TIMEOUT
+            ) as response:
+                if response.status != 200:
+                    _LOGGER.debug("Sessy Plus %s returned HTTP %s", _ENERGY_PATH, response.status)
+                    return None
+                body = await response.json(content_type=None)
+        except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as exc:
+            _LOGGER.debug("Sessy Plus %s failed: %s", _ENERGY_PATH, exc)
+            return None
+        return body if isinstance(body, dict) else None
+
+    def _enable_energy_counters(self) -> None:
+        """Switch from integrated power to the firmware's energy counters.
+
+        Sticky for the driver's lifetime: the sensor platform creates its
+        energy entities once, so a later reconnect must not flip it back.
+        """
+        self._energy_counters = True
+        self._capabilities = dataclasses.replace(self._capabilities, has_energy_counters=True)
+        self._read_groups = [*self._read_groups, ReadGroup("low", tuple(sorted(_ENERGY_KEYS)))]
+        _LOGGER.info("Sessy Plus at %s reports energy counters; using them", self._base_url)
 
     async def _get_status(self) -> Optional[dict]:
         status = await self._get_json(_STATUS_PATH)
@@ -282,13 +388,18 @@ class SessyPlusDriver(SessyLocalDriver):
         return frozenset({"power_setpoint", *_INVERTER_KEYS})
 
     async def read_telemetry(self, keys: Optional[list[str]] = None) -> TelemetrySnapshot:
-        requested = set(keys) if keys is not None else set(_POWER_KEYS | _DEVICE_INFO_KEYS)
+        requested = set(keys) if keys is not None else set(_POWER_KEYS | _DEVICE_INFO_KEYS | (_ENERGY_KEYS if self._energy_counters else set()))
         snapshot: dict[str, Any] = {}
 
         if requested & _POWER_KEYS:
             status = await self._get_status()
             if status:
                 snapshot.update(parse_power_status(status))
+
+        if self._energy_counters and requested & _ENERGY_KEYS:
+            energy = await self._get_json(_ENERGY_PATH)
+            if energy:
+                snapshot.update(parse_energy_status(energy))
 
         if "wifi_signal_strength" in requested:
             network = await self._get_json("/api/v1/network/status")
