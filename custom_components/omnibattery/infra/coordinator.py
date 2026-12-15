@@ -423,6 +423,10 @@ class MarstekVenusDataUpdateCoordinator(DataUpdateCoordinator):
         # register entities do. Not persisted; seeded from the manual targets.
         self.commanded_charge_power = 0
         self.commanded_discharge_power = 0
+        # Per-phase split of the next command ({"l1": W, ...}, +charge/-discharge)
+        # set by three-phase current protection for a battery that takes a
+        # setpoint per phase. Consumed by the next apply_power.
+        self.phase_split_w: dict[str, float] | None = None
         # ``user_max_*`` is retained below as a compatibility alias for the
         # normalized configured limit.  It is no longer a second source of truth.
         self.allow_charge = battery_config.get("allow_charge", True)
@@ -1623,6 +1627,33 @@ class MarstekVenusDataUpdateCoordinator(DataUpdateCoordinator):
 
         return success
 
+    @staticmethod
+    def _take_phase_split(self, net_power_w: int) -> dict[str, int] | None:
+        """The per-phase split for this command, or None to send a plain total.
+
+        The split is used once. It only applies to a driver that takes a
+        setpoint per phase, to a command in the split's direction, and never
+        above the split's total: a smaller command scales every phase down by
+        the same factor, a larger one (or an idle command) falls back to the
+        total so no phase is pushed past the room the protection found.
+        """
+        split = getattr(self, "phase_split_w", None)
+        self.phase_split_w = None
+        if not split or not net_power_w:
+            return None
+        try:
+            if self.driver.capabilities.per_phase_setpoint is not True:
+                return None
+            total = sum(float(v) for v in split.values())
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if total == 0 or (total > 0) != (net_power_w > 0):
+            return None
+        if abs(net_power_w) > abs(total) + len(split):
+            return None
+        factor = min(1.0, abs(net_power_w) / abs(total))
+        return {phase: int(round(float(value) * factor)) for phase, value in split.items()}
+
     async def apply_power(self, net_power_w: int, read_back: bool = True) -> SetpointResult:
         """Command a signed net power (+charge / -discharge) via the driver.
 
@@ -1678,7 +1709,15 @@ class MarstekVenusDataUpdateCoordinator(DataUpdateCoordinator):
 
         async with self.lock:
             try:
-                result = await self.driver.apply_setpoint(net_power_w, read_back=read_back)
+                split = MarstekVenusDataUpdateCoordinator._take_phase_split(
+                    self, net_power_w
+                )
+                if split is not None:
+                    result = await self.driver.apply_setpoint(
+                        net_power_w, read_back=read_back, phase_split=split
+                    )
+                else:
+                    result = await self.driver.apply_setpoint(net_power_w, read_back=read_back)
             except Exception as e:
                 if not self._is_shutting_down:
                     _LOGGER.warning("[%s] Power setpoint write failed: %s", self.name, e)
