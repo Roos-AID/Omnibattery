@@ -398,6 +398,28 @@ class SessyPlusDriver(SessyLocalDriver):
             values[phase] = -value  # Sessy positive = discharge
         return values
 
+    def net_power_from_data(self, data: dict) -> Optional[int]:
+        """Applied net power (+charge/-discharge), trusting the inverters over the total.
+
+        After a ``distributed`` setpoint, or when the firmware moves power
+        between its inverters on its own, ``total_setpoint_power`` can read 0
+        while the inverters still run non-zero setpoints. Reading only the
+        total then made an idle command look applied, so the write that would
+        stop the inverters was skipped. When every inverter reports a setpoint
+        and their sum differs from the total by more than per-inverter
+        rounding, the sum is what the battery actually does.
+        """
+        total = super().net_power_from_data(data)
+        setpoints = [
+            _number(data.get(f"plus_inverter{i}_setpoint")) for i in range(1, _INVERTER_COUNT + 1)
+        ]
+        if any(value is None for value in setpoints):
+            return total
+        applied = -int(round(sum(setpoints)))
+        if total is None or abs(applied - total) > _INVERTER_COUNT:
+            return applied
+        return total
+
     def phase_powers_w(self, data: dict) -> Optional[dict[str, float]]:
         return self._per_phase(data, "power")
 

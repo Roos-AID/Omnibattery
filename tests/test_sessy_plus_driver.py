@@ -496,3 +496,16 @@ async def test_limits_step_offers_the_inverter_phase_order():
     marker, selector = fields["sessy_plus_inverter_phases"]
     assert marker.default() == "auto"
     assert "l3_l2_l1" in selector.config["options"]
+
+
+def test_net_power_follows_the_inverters_when_the_total_reads_zero():
+    driver = SessyPlusDriver("plus.local")
+    # Seen live: total 0 while the inverters charge on their own.
+    data = {"power_setpoint": 0, "plus_inverter1_setpoint": -5773,
+            "plus_inverter2_setpoint": -1101, "plus_inverter3_setpoint": -1342}
+    assert driver.net_power_from_data(data) == 8216
+    # Per-inverter rounding of a plain total keeps the total.
+    data = {"power_setpoint": -1000, "plus_inverter1_setpoint": -333,
+            "plus_inverter2_setpoint": -333, "plus_inverter3_setpoint": -333}
+    assert driver.net_power_from_data(data) == 1000
+    assert driver.net_power_from_data({"power_setpoint": -500}) == 500
