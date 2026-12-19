@@ -260,6 +260,7 @@
           "charge_hysteresis_percent": "Histèresi de càrrega (%)",
           "full_charge_voltage_taper_enabled": "Activa la reducció per voltatge en carregar al 100%",
           "battery_capacity_kwh": "Capacitat nominal de la bateria (kWh)",
+          "sessy_plus_inverter_phases": "Sessy Plus: fase dels inversors 1, 2, 3",
           "battery_phase": "Fase física de la bateria",
           "dc_pv_connected": "Hi ha panells solars connectats directament a aquesta bateria",
           "track_mac": "Tornar a trobar aquesta bateria per la seva adreça MAC si canvia la seva adreça IP",
@@ -273,6 +274,7 @@
           "charge_hysteresis_percent": "Sempre activa (mínim 2%). En arribar al màxim, la bateria no tornarà a carregar fins que el SOC baixi a (SOC màx − histèresi). Ex: SOC màx 100% amb 2% = no carrega fins a 98%.",
           "full_charge_voltage_taper_enabled": "Quan l'objectiu és 100%, limita la càrrega a 200 W des de 3,48 V de cel·la màxima. En Venus E s'atura a 3,60 V per mesurar el desbalanç durant 60 segons; les Venus A/D amb packs acoblats continuen a 200 W fins que la BMS talla.",
           "battery_capacity_kwh": "Capacitat útil nominal del pack de bateries. Es fa servir per calcular energia emmagatzemada i eficiència a partir del SOC. Posa 0 per detectar-la automàticament en models/packs compatibles. Introdueix un valor positiu per substituir la detecció o si els packs són desconeguts. Sessy requereix la capacitat real.",
+          "sessy_plus_inverter_phases": "Automàtic fa servir la fase que el Sessy indica per a cada inversor. Trieu un ordre fix si no coincideix amb els noms de fase del vostre comptador (per exemple L3/L2/L1 si l'inversor 1 és a la fase L3 del comptador).",
           "battery_phase": "Fase AC física (L1/L2/L3) on està cablejada aquesta bateria, o Sense assignar si queda fora de l'esquema de fases protegides. Una bateria sense fase queda fora de l'envolupant trifàsica i continua funcionant normalment en automàtic.",
           "dc_pv_connected": "Només Venus A/D. Activa-ho quan hi hagi panells connectats a les entrades MPPT de la bateria. Desactiva-ho si aquestes entrades no s'utilitzen perquè la potència de bateria continuï basant-se en la potència AC sense afegir producció MPPT.",
           "track_mac": "L'adreça MAC és l'adreça física permanent de la bateria: a diferència de l'adreça IP de dalt, no canvia mai. Home Assistant la fa servir per tornar a trobar la bateria i actualitzar l'adreça IP tot sol. Darrere d'un pont Wi-Fi a Ethernet o d'un adaptador PLC, l'adreça que veus és la del mateix adaptador i la comparteix tot el que hi ha al darrere, de manera que el seguiment només funciona si hi ha una sola bateria darrere d'aquest adaptador.",
@@ -1227,6 +1229,7 @@
           "charge_hysteresis_percent": "Histèresi de càrrega (%)",
           "full_charge_voltage_taper_enabled": "Activar reducció per voltatge en carregar al 100%",
           "battery_capacity_kwh": "Capacitat nominal de la bateria (kWh)",
+          "sessy_plus_inverter_phases": "Sessy Plus: fase dels inversors 1, 2, 3",
           "battery_phase": "Fase física de la bateria",
           "dc_pv_connected": "Hi ha panells solars connectats directament a aquesta bateria",
           "track_mac": "Tornar a trobar aquesta bateria per la seva adreça MAC si canvia la seva adreça IP",
@@ -1240,6 +1243,7 @@
           "charge_hysteresis_percent": "Sempre activa (mínim 2%). En arribar al màxim, la bateria no tornarà a carregar fins que el SOC baixi a (SOC màx − histèresi). Ex: SOC màx 100% amb 2% = no carrega fins a 98%.",
           "full_charge_voltage_taper_enabled": "Quan l'objectiu és 100%, limita la càrrega a 200 W des de 3,48 V de cel·la màxima. En Venus E s'atura a 3,60 V per mesurar el desbalanç durant 60 segons; les Venus A/D amb packs acoblats continuen a 200 W fins que la BMS talla.",
           "battery_capacity_kwh": "Capacitat útil nominal del pack de bateries. Es fa servir per calcular energia emmagatzemada i eficiència a partir del SOC. Posa 0 per detectar-la automàticament en models/packs compatibles. Introdueix un valor positiu per substituir la detecció o si els packs són desconeguts. Sessy requereix la capacitat real.",
+          "sessy_plus_inverter_phases": "Automàtic fa servir la fase que el Sessy indica per a cada inversor. Trieu un ordre fix si no coincideix amb els noms de fase del vostre comptador (per exemple L3/L2/L1 si l'inversor 1 és a la fase L3 del comptador).",
           "battery_phase": "Fase AC física (L1/L2/L3) on està cablejada aquesta bateria, o Sense assignar si queda fora de l'esquema de fases protegides. Una bateria sense fase queda fora de l'envolupant trifàsica i continua funcionant normalment en automàtic.",
           "dc_pv_connected": "Només Venus A/D. Activa-ho quan hi hagi panells connectats a les entrades MPPT de la bateria. Desactiva-ho si aquestes entrades no s'utilitzen perquè la potència de bateria continuï basant-se en la potència AC sense afegir producció MPPT.",
           "track_mac": "L'adreça MAC és l'adreça física permanent de la bateria: a diferència de l'adreça IP de dalt, no canvia mai. Home Assistant la fa servir per tornar a trobar la bateria i actualitzar l'adreça IP tot sol. Darrere d'un pont Wi-Fi a Ethernet o d'un adaptador PLC, l'adreça que veus és la del mateix adaptador i la comparteix tot el que hi ha al darrere, de manera que el seguiment només funciona si hi ha una sola bateria darrere d'aquest adaptador.",
@@ -1806,6 +1810,17 @@
         "fast": "Ràpida: 2s",
         "normal": "Normal: 3s",
         "conservative": "Conservadora: 5s (predeterminada, recomanada per Indevolt)"
+      }
+    },
+    "sessy_plus_inverter_phases": {
+      "options": {
+        "auto": "Automàtic (segons el Sessy)",
+        "l1_l2_l3": "L1/L2/L3",
+        "l1_l3_l2": "L1/L3/L2",
+        "l2_l1_l3": "L2/L1/L3",
+        "l2_l3_l1": "L2/L3/L1",
+        "l3_l1_l2": "L3/L1/L2",
+        "l3_l2_l1": "L3/L2/L1"
       }
     },
     "hoymiles_model": {

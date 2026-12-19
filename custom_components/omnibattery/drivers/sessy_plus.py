@@ -52,7 +52,7 @@ from .base import (
 import aiohttp
 
 from .sessy import _API_STRATEGY, _HTTP_TIMEOUT, SessyLocalDriver
-from .sessy_plus_flow import SESSY_PLUS_SETUP
+from .sessy_plus_flow import CONF_INVERTER_PHASES, SESSY_PLUS_SETUP, inverter_phase_order
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -281,6 +281,12 @@ class SessyPlusDriver(SessyLocalDriver):
     MANUFACTURER = "Sessy"
     DEFAULT_MODEL = "Sessy Plus"
 
+    @classmethod
+    def from_config(cls, battery_config, context) -> "SessyPlusDriver":
+        driver = super().from_config(battery_config, context)
+        driver.set_inverter_phase_order(inverter_phase_order(battery_config.get(CONF_INVERTER_PHASES)))
+        return driver
+
     def __init__(
         self,
         host: str,
@@ -307,6 +313,8 @@ class SessyPlusDriver(SessyLocalDriver):
             per_phase_setpoint=True,
             per_phase_max_power_w=_INVERTER_MAX_POWER_W)
         self._inverter_phases: dict[int, str] = dict(_DEFAULT_INVERTER_PHASES)
+        # Set from the options: phases fixed by the user win over the status.
+        self._fixed_inverter_phases = False
         self._energy_counters = False
         self._read_groups = [
             ReadGroup("high", tuple(sorted(_POWER_KEYS))),
@@ -361,11 +369,24 @@ class SessyPlusDriver(SessyLocalDriver):
 
     async def _get_status(self) -> Optional[dict]:
         status = await self._get_json(_STATUS_PATH)
-        if status:
+        if status and not self._fixed_inverter_phases:
             phases = inverter_phases(status)
             if len(phases) == _INVERTER_COUNT and len(set(phases.values())) == _INVERTER_COUNT:
                 self._inverter_phases = phases
         return status
+
+    def set_inverter_phase_order(self, order: Optional[tuple[str, ...]]) -> None:
+        """Fix the phase of inverters 1..3 (e.g. ("l3", "l2", "l1")), or None for auto.
+
+        The Sessy reports a phase per inverter, but that number need not match
+        the phase names of the grid meter the three-phase protection reads.
+        """
+        if order and len(order) == _INVERTER_COUNT and set(order) == set(_PHASE_NAMES.values()):
+            self._inverter_phases = dict(enumerate(order))
+            self._fixed_inverter_phases = True
+            _LOGGER.info("Sessy Plus at %s: inverter phases fixed to %s", self._base_url, "/".join(order))
+        else:
+            self._fixed_inverter_phases = False
 
     def _per_phase(self, data: dict, kind: str) -> Optional[dict[str, float]]:
         """Per-inverter values from ``data`` by phase, in Omnibattery sign."""

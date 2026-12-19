@@ -7,7 +7,16 @@ driver class is imported inside the functions (cycle), as in ``sessy_flow``.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
+import voluptuous as vol
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
+
+from .setup import FlowKind, SetupContext
 from .sessy_flow import _SessySetup
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,7 +42,58 @@ def _driver_class():
     return SessyPlusDriver
 
 
-SESSY_PLUS_SETUP = _SessySetup(
+# Phase of inverter 1, 2 and 3. "auto" uses the phase each inverter reports in
+# /api/v2/power/status; a fixed order overrides it when that report does not
+# match the phase names of the grid meter Omnibattery protects.
+CONF_INVERTER_PHASES = "sessy_plus_inverter_phases"
+INVERTER_PHASES_AUTO = "auto"
+INVERTER_PHASE_ORDERS = (
+    "l1_l2_l3",
+    "l1_l3_l2",
+    "l2_l1_l3",
+    "l2_l3_l1",
+    "l3_l1_l2",
+    "l3_l2_l1",
+)
+
+
+def inverter_phase_order(value: Any) -> tuple[str, str, str] | None:
+    """Fixed phases of inverters 1..3 from the stored option, or None for auto."""
+    if value in INVERTER_PHASE_ORDERS:
+        return tuple(value.split("_"))  # type: ignore[return-value]
+    return None
+
+
+class _SessyPlusSetup(_SessySetup):
+    """Sessy forms plus the phase of each inverter on the limits step."""
+
+    def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
+        fields = super().limits_schema(battery_data, base_fields, ctx)
+        saved = INVERTER_PHASES_AUTO
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            saved = (ctx.battery | battery_data).get(CONF_INVERTER_PHASES, INVERTER_PHASES_AUTO)
+        if saved not in INVERTER_PHASE_ORDERS:
+            saved = INVERTER_PHASES_AUTO
+        fields[vol.Required(CONF_INVERTER_PHASES, default=saved)] = SelectSelector(
+            SelectSelectorConfig(
+                options=[INVERTER_PHASES_AUTO, *INVERTER_PHASE_ORDERS],
+                translation_key=CONF_INVERTER_PHASES,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+        return fields
+
+    def finalize_limits(
+        self, merged: dict, user_input: dict, battery_data: dict, ctx: SetupContext
+    ) -> None:
+        super().finalize_limits(merged, user_input, battery_data, ctx)
+        value = user_input.get(CONF_INVERTER_PHASES, INVERTER_PHASES_AUTO)
+        merged[CONF_INVERTER_PHASES] = (
+            value if value in INVERTER_PHASE_ORDERS else INVERTER_PHASES_AUTO
+        )
+
+
+SESSY_PLUS_SETUP = _SessyPlusSetup(
     brand="sessy_plus",
     label="Sessy Plus",
     connection_step=STEP_CONNECTION,
