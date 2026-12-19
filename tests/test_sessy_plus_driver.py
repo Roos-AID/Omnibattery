@@ -451,3 +451,48 @@ async def test_older_firmware_keeps_integrating_power():
 
     assert driver.capabilities.has_energy_counters is False
     assert "total_charging_energy" not in {d["key"] for d in driver.sensor_definitions}
+
+
+@pytest.mark.asyncio
+async def test_fixed_inverter_phases_win_over_the_reported_phases():
+    # The Sessy reports inverter 0 on phase 1, but the grid meter sees it on L3.
+    session = _session((200, copy.deepcopy(V2_STATUS)))
+    driver = SessyPlusDriver("plus.local", session=session)
+    driver.set_inverter_phase_order(("l3", "l2", "l1"))
+    await driver.read_telemetry(["battery_power"])
+
+    await driver.apply_setpoint(
+        -1500, read_back=False, phase_split={"l1": -1000, "l2": -500, "l3": 0}
+    )
+    assert session.post.call_args_list[1].kwargs["json"] == {"distributed": [
+        {"inverter_index": 0, "setpoint": 0},
+        {"inverter_index": 1, "setpoint": 500},
+        {"inverter_index": 2, "setpoint": 1000},
+    ]}
+    data = {"plus_inverter1_power": -300, "plus_inverter2_power": -200, "plus_inverter3_power": -100}
+    assert driver.phase_powers_w(data) == {"l3": 300, "l2": 200, "l1": 100}
+
+
+def test_inverter_phase_option_is_read_from_the_battery_config():
+    context = SimpleNamespace(max_charge_power_w=7500, max_discharge_power_w=7500)
+    config = {"host": "plus.local", "port": 80, "sessy_plus_inverter_phases": "l3_l2_l1"}
+    driver = SessyPlusDriver.from_config(config, context)
+    assert driver._inverter_phases == {0: "l3", 1: "l2", 2: "l1"}
+    assert driver._fixed_inverter_phases is True
+
+    auto = SessyPlusDriver.from_config({**config, "sessy_plus_inverter_phases": "auto"}, context)
+    assert auto._fixed_inverter_phases is False
+    assert auto._inverter_phases == {0: "l1", 1: "l2", 2: "l3"}
+
+
+@pytest.mark.asyncio
+async def test_limits_step_offers_the_inverter_phase_order():
+    flow = MarstekVenusConfigFlow()
+    flow.config_data = {"num_batteries": 1}
+    flow._current_battery_data = {"brand": "sessy_plus"}
+
+    form = await flow.async_step_battery_limits()
+    fields = {marker.schema: (marker, selector) for marker, selector in form["data_schema"].schema.items()}
+    marker, selector = fields["sessy_plus_inverter_phases"]
+    assert marker.default() == "auto"
+    assert "l3_l2_l1" in selector.config["options"]

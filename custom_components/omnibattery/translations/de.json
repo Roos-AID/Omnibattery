@@ -260,6 +260,7 @@
           "charge_hysteresis_percent": "Ladehysterese (%)",
           "full_charge_voltage_taper_enabled": "100%-Ladung per Zellspannung reduzieren",
           "battery_capacity_kwh": "Nominale Batteriekapazität (kWh)",
+          "sessy_plus_inverter_phases": "Sessy Plus: Phase der Wechselrichter 1, 2, 3",
           "battery_phase": "Physische Batteriephase",
           "dc_pv_connected": "Solarmodule sind direkt an diese Batterie angeschlossen",
           "track_mac": "Diese Batterie über ihre MAC-Adresse wiederfinden, wenn sich ihre IP-Adresse ändert",
@@ -273,6 +274,7 @@
           "charge_hysteresis_percent": "Immer aktiv (mindestens 2%). Nach Erreichen des Maximums lädt die Batterie erst wieder, wenn der SOC auf (Max SOC − Hysterese) fällt. Bsp.: Max SOC 100% mit 2% = kein Laden bis 98%.",
           "full_charge_voltage_taper_enabled": "Wenn das Ziel 100% ist, wird die Ladung ab 3.48 V maximaler Zellspannung auf 200 W begrenzt. Venus-E-Modelle stoppen bei 3.60 V zur Messung des Zellversatzes nach 60 Sekunden; Venus A/D mit gekoppelten Packs laden mit 200 W weiter, bis das BMS abschaltet.",
           "battery_capacity_kwh": "Nominale nutzbare Kapazität des Batteriepacks. Sie dient zur Berechnung der gespeicherten Energie und Effizienz aus dem SOC. 0 setzen für automatische Erkennung bei unterstützten Modellen/Packs. Einen positiven Wert eingeben, um die Erkennung zu überschreiben oder wenn die Packs unbekannt sind. Sessy erfordert die tatsächliche Kapazität.",
+          "sessy_plus_inverter_phases": "Automatisch nutzt die Phase, die der Sessy je Wechselrichter meldet. Wählen Sie eine feste Reihenfolge, wenn diese nicht zu den Phasennamen Ihres Netzzählers passt (z. B. L3/L2/L1, wenn Wechselrichter 1 an Zählerphase L3 hängt).",
           "battery_phase": "Physische AC-Phase (L1/L2/L3), an die diese Batterie angeschlossen ist, oder Nicht zugewiesen außerhalb des geschützten Phasenschemas. Eine Batterie ohne Phase liegt außerhalb der Dreiphasen-Schutzhülle und arbeitet im Automatikbetrieb normal weiter.",
           "dc_pv_connected": "Nur Venus A/D. Aktivieren, wenn Solarmodule an den MPPT-Eingängen der Batterie angeschlossen sind. Deaktivieren, wenn diese Eingänge unbenutzt sind, damit die Batterieleistung auf der AC-Leistung basiert, ohne MPPT-Erzeugung hinzuzurechnen.",
           "track_mac": "Die MAC-Adresse ist die dauerhafte Hardware-Adresse der Batterie: Anders als die IP-Adresse oben ändert sie sich nie. Home Assistant nutzt sie, um die Batterie wiederzufinden und die IP-Adresse selbst zu aktualisieren. Hinter einer WLAN-zu-LAN-Bridge oder einem Powerline-Adapter ist die sichtbare Adresse die des Adapters selbst und wird von allem dahinter geteilt, die Nachverfolgung funktioniert also nur, solange genau eine Batterie hinter diesem Adapter hängt.",
@@ -1227,6 +1229,7 @@
           "charge_hysteresis_percent": "Ladehysterese (%)",
           "full_charge_voltage_taper_enabled": "100%-Ladung per Zellspannung reduzieren",
           "battery_capacity_kwh": "Nominale Batteriekapazität (kWh)",
+          "sessy_plus_inverter_phases": "Sessy Plus: Phase der Wechselrichter 1, 2, 3",
           "battery_phase": "Physische Batteriephase",
           "dc_pv_connected": "Solarmodule sind direkt an diese Batterie angeschlossen",
           "track_mac": "Diese Batterie über ihre MAC-Adresse wiederfinden, wenn sich ihre IP-Adresse ändert",
@@ -1240,6 +1243,7 @@
           "charge_hysteresis_percent": "Immer aktiv (mindestens 2%). Nach Erreichen des Maximums lädt die Batterie erst wieder, wenn der SOC auf (Max SOC − Hysterese) fällt. Bsp.: Max SOC 100% mit 2% = kein Laden bis 98%.",
           "full_charge_voltage_taper_enabled": "Wenn das Ziel 100% ist, wird die Ladung ab 3.48 V maximaler Zellspannung auf 200 W begrenzt. Venus-E-Modelle stoppen bei 3.60 V zur Messung des Zellversatzes nach 60 Sekunden; Venus A/D mit gekoppelten Packs laden mit 200 W weiter, bis das BMS abschaltet.",
           "battery_capacity_kwh": "Nominale nutzbare Kapazität des Batteriepacks. Sie dient zur Berechnung der gespeicherten Energie und Effizienz aus dem SOC. 0 setzen für automatische Erkennung bei unterstützten Modellen/Packs. Einen positiven Wert eingeben, um die Erkennung zu überschreiben oder wenn die Packs unbekannt sind. Sessy erfordert die tatsächliche Kapazität.",
+          "sessy_plus_inverter_phases": "Automatisch nutzt die Phase, die der Sessy je Wechselrichter meldet. Wählen Sie eine feste Reihenfolge, wenn diese nicht zu den Phasennamen Ihres Netzzählers passt (z. B. L3/L2/L1, wenn Wechselrichter 1 an Zählerphase L3 hängt).",
           "battery_phase": "Physische AC-Phase (L1/L2/L3), an die diese Batterie angeschlossen ist, oder Nicht zugewiesen außerhalb des geschützten Phasenschemas. Eine Batterie ohne Phase liegt außerhalb der Dreiphasen-Schutzhülle und arbeitet im Automatikbetrieb normal weiter.",
           "dc_pv_connected": "Nur Venus A/D. Aktivieren, wenn Solarmodule an den MPPT-Eingängen der Batterie angeschlossen sind. Deaktivieren, wenn diese Eingänge unbenutzt sind, damit die Batterieleistung auf der AC-Leistung basiert, ohne MPPT-Erzeugung hinzuzurechnen.",
           "track_mac": "Die MAC-Adresse ist die dauerhafte Hardware-Adresse der Batterie: Anders als die IP-Adresse oben ändert sie sich nie. Home Assistant nutzt sie, um die Batterie wiederzufinden und die IP-Adresse selbst zu aktualisieren. Hinter einer WLAN-zu-LAN-Bridge oder einem Powerline-Adapter ist die sichtbare Adresse die des Adapters selbst und wird von allem dahinter geteilt, die Nachverfolgung funktioniert also nur, solange genau eine Batterie hinter diesem Adapter hängt.",
@@ -1806,6 +1810,17 @@
         "fast": "Schnell: 2s",
         "normal": "Normal: 3s",
         "conservative": "Konservativ: 5s (Standard, von Indevolt empfohlen)"
+      }
+    },
+    "sessy_plus_inverter_phases": {
+      "options": {
+        "auto": "Automatisch (wie vom Sessy gemeldet)",
+        "l1_l2_l3": "L1/L2/L3",
+        "l1_l3_l2": "L1/L3/L2",
+        "l2_l1_l3": "L2/L1/L3",
+        "l2_l3_l1": "L2/L3/L1",
+        "l3_l1_l2": "L3/L1/L2",
+        "l3_l2_l1": "L3/L2/L1"
       }
     },
     "hoymiles_model": {
