@@ -52,7 +52,13 @@ from .base import (
 import aiohttp
 
 from .sessy import _API_STRATEGY, _HTTP_TIMEOUT, SessyLocalDriver
-from .sessy_plus_flow import CONF_INVERTER_PHASES, SESSY_PLUS_SETUP, inverter_phase_order
+from .sessy_plus_flow import (
+    CONF_INVERTER_PHASES,
+    CONF_STANDBY_COMPENSATION_W,
+    SESSY_PLUS_SETUP,
+    inverter_phase_order,
+    standby_compensation_w,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,8 +183,25 @@ def _applied_setpoint(sessy: dict) -> Optional[float]:
     ])
 
 
-def parse_power_status(status: dict) -> dict:
-    """Map a ``/api/v2/power/status`` body to Omnibattery keys (raw units)."""
+def _standby_corrected(power: float, setpoint: Optional[float], standby_w: float) -> float:
+    """Inverter power with its idle standby draw removed (Sessy sign).
+
+    An idle inverter (setpoint 0) reports about 25 W of draw while an external
+    meter on its phase sees next to nothing; from roughly 50 W up the report
+    matches the meter. Only the draw of an idle inverter is corrected, and
+    never past 0 W.
+    """
+    if standby_w <= 0 or setpoint != 0 or power >= 0:
+        return power
+    return min(0, power + standby_w)
+
+
+def parse_power_status(status: dict, standby_w: float = 0) -> dict:
+    """Map a ``/api/v2/power/status`` body to Omnibattery keys (raw units).
+
+    ``standby_w`` is the standby draw per inverter to remove while that
+    inverter is idle (0 = report the Sessy's values unchanged).
+    """
     sessy = status.get("sessy") or {}
     snapshot: dict[str, Any] = {
         "battery_soc": _number(sessy.get("state_of_charge")),
@@ -193,6 +216,7 @@ def parse_power_status(status: dict) -> dict:
     snapshot["battery_power"] = -total_power if total_power is not None else None
 
     inverters = sessy.get("inverters")
+    correction = 0.0
     if isinstance(inverters, list):
         for inv in inverters:
             if not isinstance(inv, dict):
@@ -201,11 +225,15 @@ def parse_power_status(status: dict) -> dict:
             if not (isinstance(index, int) and 0 <= index < _INVERTER_COUNT):
                 continue
             power = _number(inv.get("power"))
-            if power is not None:
-                snapshot[f"plus_inverter{index + 1}_power"] = power
             setpoint = _number(inv.get("actual_setpoint_power"))
+            if power is not None:
+                corrected = _standby_corrected(power, setpoint, standby_w)
+                correction += corrected - power
+                snapshot[f"plus_inverter{index + 1}_power"] = corrected
             if setpoint is not None:
                 snapshot[f"plus_inverter{index + 1}_setpoint"] = setpoint
+    if correction and total_power is not None:
+        snapshot["battery_power"] = -(total_power + correction)
 
     operating = sessy.get("operating_state")
     if isinstance(operating, dict):
@@ -285,6 +313,7 @@ class SessyPlusDriver(SessyLocalDriver):
     def from_config(cls, battery_config, context) -> "SessyPlusDriver":
         driver = super().from_config(battery_config, context)
         driver.set_inverter_phase_order(inverter_phase_order(battery_config.get(CONF_INVERTER_PHASES)))
+        driver.set_standby_compensation(standby_compensation_w(battery_config.get(CONF_STANDBY_COMPENSATION_W)))
         return driver
 
     def __init__(
@@ -315,6 +344,8 @@ class SessyPlusDriver(SessyLocalDriver):
         self._inverter_phases: dict[int, str] = dict(_DEFAULT_INVERTER_PHASES)
         # Set from the options: phases fixed by the user win over the status.
         self._fixed_inverter_phases = False
+        # Standby draw per idle inverter to leave out of the reported power.
+        self._standby_w = 0
         self._energy_counters = False
         self._read_groups = [
             ReadGroup("high", tuple(sorted(_POWER_KEYS))),
@@ -388,6 +419,13 @@ class SessyPlusDriver(SessyLocalDriver):
         else:
             self._fixed_inverter_phases = False
 
+    def set_standby_compensation(self, watts: int) -> None:
+        """Leave ``watts`` of standby draw per idle inverter out of its power."""
+        self._standby_w = max(0, int(watts or 0))
+        if self._standby_w:
+            _LOGGER.info("Sessy Plus at %s: standby compensation %s W per idle inverter",
+                         self._base_url, self._standby_w)
+
     def _per_phase(self, data: dict, kind: str) -> Optional[dict[str, float]]:
         """Per-inverter values from ``data`` by phase, in Omnibattery sign."""
         values: dict[str, float] = {}
@@ -415,7 +453,7 @@ class SessyPlusDriver(SessyLocalDriver):
         if requested & _POWER_KEYS:
             status = await self._get_status()
             if status:
-                snapshot.update(parse_power_status(status))
+                snapshot.update(parse_power_status(status, self._standby_w))
 
         if self._energy_counters and requested & _ENERGY_KEYS:
             energy = await self._get_json(_ENERGY_PATH)
@@ -470,7 +508,7 @@ class SessyPlusDriver(SessyLocalDriver):
             return result
         applied = result.net_power_w
         status = await self._get_status()
-        parsed = parse_power_status(status) if status else {}
+        parsed = parse_power_status(status, self._standby_w) if status else {}
         setpoint = parsed.get("power_setpoint")
         measured = parsed.get("battery_power")
         # The per-inverter setpoints are whole watts that may not add up to the
