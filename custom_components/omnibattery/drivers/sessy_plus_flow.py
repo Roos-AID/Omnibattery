@@ -1,0 +1,138 @@
+"""Sessy Plus config flow: the Sessy forms with their own step ids and ceilings.
+
+Imports only ``drivers.setup`` (through ``sessy_flow``), ``const`` and Home
+Assistant. ``sessy_plus.py`` imports ``SESSY_PLUS_SETUP`` from here, so the
+driver class is imported inside the functions (cycle), as in ``sessy_flow``.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
+
+from .setup import FlowKind, SetupContext
+from .sessy_flow import _SessySetup
+
+_LOGGER = logging.getLogger(__name__)
+
+STEP_CONNECTION = "battery_connection_sessy_plus"
+STEP_RECONFIGURE = "reconfigure_battery_sessy_plus"
+
+# Three inverters of 2,500 W each (one per phase).
+_SESSY_PLUS_MAX_CHARGE_POWER_W = 7500
+_SESSY_PLUS_MAX_DISCHARGE_POWER_W = 7500
+
+
+async def _probe(host: str, port: int, username: str, password: str) -> bool:
+    from .sessy_plus import SessyPlusDriver  # local: sessy_plus.py imports this module
+
+    _LOGGER.info("Probing Sessy Plus device at %s:%s", host, port)
+    return await SessyPlusDriver.probe(host, port, username, password)
+
+
+def _driver_class():
+    from .sessy_plus import SessyPlusDriver  # local: sessy_plus.py imports this module
+
+    return SessyPlusDriver
+
+
+# Phase of inverter 1, 2 and 3. "auto" uses the phase each inverter reports in
+# /api/v2/power/status; a fixed order overrides it when that report does not
+# match the phase names of the grid meter Omnibattery protects.
+CONF_INVERTER_PHASES = "sessy_plus_inverter_phases"
+INVERTER_PHASES_AUTO = "auto"
+INVERTER_PHASE_ORDERS = (
+    "l1_l2_l3",
+    "l1_l3_l2",
+    "l2_l1_l3",
+    "l2_l3_l1",
+    "l3_l1_l2",
+    "l3_l2_l1",
+)
+
+
+def inverter_phase_order(value: Any) -> tuple[str, str, str] | None:
+    """Fixed phases of inverters 1..3 from the stored option, or None for auto."""
+    if value in INVERTER_PHASE_ORDERS:
+        return tuple(value.split("_"))  # type: ignore[return-value]
+    return None
+
+
+# Standby draw per inverter (W) that Omnibattery leaves out of the reported
+# power while the inverter is idle. An idle inverter reports about 25 W that an
+# external meter does not see. 0 = no compensation.
+CONF_STANDBY_COMPENSATION_W = "sessy_plus_standby_compensation_w"
+STANDBY_COMPENSATION_MAX_W = 100
+
+
+def standby_compensation_w(value: Any) -> int:
+    """Stored standby compensation per inverter in W, clamped; 0 when unset."""
+    try:
+        watts = int(round(float(value)))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(STANDBY_COMPENSATION_MAX_W, watts))
+
+
+class _SessyPlusSetup(_SessySetup):
+    """Sessy forms plus the inverter phases and standby compensation on the limits step."""
+
+    def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
+        fields = super().limits_schema(battery_data, base_fields, ctx)
+        saved = INVERTER_PHASES_AUTO
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            saved = (ctx.battery | battery_data).get(CONF_INVERTER_PHASES, INVERTER_PHASES_AUTO)
+        if saved not in INVERTER_PHASE_ORDERS:
+            saved = INVERTER_PHASES_AUTO
+        fields[vol.Required(CONF_INVERTER_PHASES, default=saved)] = SelectSelector(
+            SelectSelectorConfig(
+                options=[INVERTER_PHASES_AUTO, *INVERTER_PHASE_ORDERS],
+                translation_key=CONF_INVERTER_PHASES,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+        standby = 0
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            standby = standby_compensation_w(
+                (ctx.battery | battery_data).get(CONF_STANDBY_COMPENSATION_W)
+            )
+        fields[vol.Required(CONF_STANDBY_COMPENSATION_W, default=standby)] = NumberSelector(
+            NumberSelectorConfig(
+                min=0, max=STANDBY_COMPENSATION_MAX_W, step=1,
+                unit_of_measurement="W", mode=NumberSelectorMode.BOX,
+            )
+        )
+        return fields
+
+    def finalize_limits(
+        self, merged: dict, user_input: dict, battery_data: dict, ctx: SetupContext
+    ) -> None:
+        super().finalize_limits(merged, user_input, battery_data, ctx)
+        value = user_input.get(CONF_INVERTER_PHASES, INVERTER_PHASES_AUTO)
+        merged[CONF_INVERTER_PHASES] = (
+            value if value in INVERTER_PHASE_ORDERS else INVERTER_PHASES_AUTO
+        )
+        merged[CONF_STANDBY_COMPENSATION_W] = standby_compensation_w(
+            user_input.get(CONF_STANDBY_COMPENSATION_W, 0)
+        )
+
+
+SESSY_PLUS_SETUP = _SessyPlusSetup(
+    brand="sessy_plus",
+    label="Sessy Plus",
+    connection_step=STEP_CONNECTION,
+    reconfigure_step=STEP_RECONFIGURE,
+    probe=lambda *args: _probe(*args),  # late-bound so tests can patch _probe
+    driver_class=_driver_class,
+    max_charge_power_w=_SESSY_PLUS_MAX_CHARGE_POWER_W,
+    max_discharge_power_w=_SESSY_PLUS_MAX_DISCHARGE_POWER_W,
+)
