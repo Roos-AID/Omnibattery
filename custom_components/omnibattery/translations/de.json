@@ -262,6 +262,7 @@
           "battery_capacity_kwh": "Nominale Batteriekapazität (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: Phase der Wechselrichter 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: Standby-Kompensation je Wechselrichter (W)",
+          "sessy_plus_excluded_inverter": "Sessy Plus: von der Steuerung ausgeschlossener Wechselrichter",
           "battery_phase": "Physische Batteriephase",
           "dc_pv_connected": "Solarmodule sind direkt an diese Batterie angeschlossen",
           "track_mac": "Diese Batterie über ihre MAC-Adresse wiederfinden, wenn sich ihre IP-Adresse ändert",
@@ -277,6 +278,7 @@
           "battery_capacity_kwh": "Nominale nutzbare Kapazität des Batteriepacks. Sie dient zur Berechnung der gespeicherten Energie und Effizienz aus dem SOC. 0 setzen für automatische Erkennung bei unterstützten Modellen/Packs. Einen positiven Wert eingeben, um die Erkennung zu überschreiben oder wenn die Packs unbekannt sind. Sessy erfordert die tatsächliche Kapazität.",
           "sessy_plus_inverter_phases": "Automatisch nutzt die Phase, die der Sessy je Wechselrichter meldet. Wählen Sie eine feste Reihenfolge, wenn diese nicht zu den Phasennamen Ihres Netzzählers passt (z. B. L3/L2/L1, wenn Wechselrichter 1 an Zählerphase L3 hängt).",
           "sessy_plus_standby_compensation_w": "Standby-Verbrauch, den ein ruhender Sessy-Plus-Wechselrichter meldet, ein externer Zähler aber nicht sieht (etwa 25 W je Wechselrichter, 75 W insgesamt). Er wird aus der Batterie- und Wechselrichterleistung herausgerechnet, solange der Wechselrichter keinen Sollwert hat. 0 = aus.",
+          "sessy_plus_excluded_inverter": "Einen Wechselrichter aus der Steuerung nehmen, zum Beispiel solange er einen Fehler meldet. Er erhält immer Sollwert 0 und die Leistung wird auf die anderen zwei verteilt (höchstens 5.000 W). Die Steuerung je Phase durch den Dreiphasenschutz ist dann aus.",
           "battery_phase": "Physische AC-Phase (L1/L2/L3), an die diese Batterie angeschlossen ist, oder Nicht zugewiesen außerhalb des geschützten Phasenschemas. Eine Batterie ohne Phase liegt außerhalb der Dreiphasen-Schutzhülle und arbeitet im Automatikbetrieb normal weiter.",
           "dc_pv_connected": "Nur Venus A/D. Aktivieren, wenn Solarmodule an den MPPT-Eingängen der Batterie angeschlossen sind. Deaktivieren, wenn diese Eingänge unbenutzt sind, damit die Batterieleistung auf der AC-Leistung basiert, ohne MPPT-Erzeugung hinzuzurechnen.",
           "track_mac": "Die MAC-Adresse ist die dauerhafte Hardware-Adresse der Batterie: Anders als die IP-Adresse oben ändert sie sich nie. Home Assistant nutzt sie, um die Batterie wiederzufinden und die IP-Adresse selbst zu aktualisieren. Hinter einer WLAN-zu-LAN-Bridge oder einem Powerline-Adapter ist die sichtbare Adresse die des Adapters selbst und wird von allem dahinter geteilt, die Nachverfolgung funktioniert also nur, solange genau eine Batterie hinter diesem Adapter hängt.",
@@ -1233,6 +1235,7 @@
           "battery_capacity_kwh": "Nominale Batteriekapazität (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: Phase der Wechselrichter 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: Standby-Kompensation je Wechselrichter (W)",
+          "sessy_plus_excluded_inverter": "Sessy Plus: von der Steuerung ausgeschlossener Wechselrichter",
           "battery_phase": "Physische Batteriephase",
           "dc_pv_connected": "Solarmodule sind direkt an diese Batterie angeschlossen",
           "track_mac": "Diese Batterie über ihre MAC-Adresse wiederfinden, wenn sich ihre IP-Adresse ändert",
@@ -1248,6 +1251,7 @@
           "battery_capacity_kwh": "Nominale nutzbare Kapazität des Batteriepacks. Sie dient zur Berechnung der gespeicherten Energie und Effizienz aus dem SOC. 0 setzen für automatische Erkennung bei unterstützten Modellen/Packs. Einen positiven Wert eingeben, um die Erkennung zu überschreiben oder wenn die Packs unbekannt sind. Sessy erfordert die tatsächliche Kapazität.",
           "sessy_plus_inverter_phases": "Automatisch nutzt die Phase, die der Sessy je Wechselrichter meldet. Wählen Sie eine feste Reihenfolge, wenn diese nicht zu den Phasennamen Ihres Netzzählers passt (z. B. L3/L2/L1, wenn Wechselrichter 1 an Zählerphase L3 hängt).",
           "sessy_plus_standby_compensation_w": "Standby-Verbrauch, den ein ruhender Sessy-Plus-Wechselrichter meldet, ein externer Zähler aber nicht sieht (etwa 25 W je Wechselrichter, 75 W insgesamt). Er wird aus der Batterie- und Wechselrichterleistung herausgerechnet, solange der Wechselrichter keinen Sollwert hat. 0 = aus.",
+          "sessy_plus_excluded_inverter": "Einen Wechselrichter aus der Steuerung nehmen, zum Beispiel solange er einen Fehler meldet. Er erhält immer Sollwert 0 und die Leistung wird auf die anderen zwei verteilt (höchstens 5.000 W). Die Steuerung je Phase durch den Dreiphasenschutz ist dann aus.",
           "battery_phase": "Physische AC-Phase (L1/L2/L3), an die diese Batterie angeschlossen ist, oder Nicht zugewiesen außerhalb des geschützten Phasenschemas. Eine Batterie ohne Phase liegt außerhalb der Dreiphasen-Schutzhülle und arbeitet im Automatikbetrieb normal weiter.",
           "dc_pv_connected": "Nur Venus A/D. Aktivieren, wenn Solarmodule an den MPPT-Eingängen der Batterie angeschlossen sind. Deaktivieren, wenn diese Eingänge unbenutzt sind, damit die Batterieleistung auf der AC-Leistung basiert, ohne MPPT-Erzeugung hinzuzurechnen.",
           "track_mac": "Die MAC-Adresse ist die dauerhafte Hardware-Adresse der Batterie: Anders als die IP-Adresse oben ändert sie sich nie. Home Assistant nutzt sie, um die Batterie wiederzufinden und die IP-Adresse selbst zu aktualisieren. Hinter einer WLAN-zu-LAN-Bridge oder einem Powerline-Adapter ist die sichtbare Adresse die des Adapters selbst und wird von allem dahinter geteilt, die Nachverfolgung funktioniert also nur, solange genau eine Batterie hinter diesem Adapter hängt.",
@@ -1814,6 +1818,14 @@
         "fast": "Schnell: 2s",
         "normal": "Normal: 3s",
         "conservative": "Konservativ: 5s (Standard, von Indevolt empfohlen)"
+      }
+    },
+    "sessy_plus_excluded_inverter": {
+      "options": {
+        "none": "Keiner (alle drei steuern)",
+        "0": "Wechselrichter 1 (Sessy-Index 0)",
+        "1": "Wechselrichter 2 (Sessy-Index 1)",
+        "2": "Wechselrichter 3 (Sessy-Index 2)"
       }
     },
     "sessy_plus_inverter_phases": {

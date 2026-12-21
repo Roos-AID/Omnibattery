@@ -262,6 +262,7 @@
           "battery_capacity_kwh": "Capacidad nominal de la batería (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: fase de los inversores 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: compensación de reposo por inversor (W)",
+          "sessy_plus_excluded_inverter": "Sessy Plus: inversor excluido del control",
           "battery_phase": "Fase física de la batería",
           "dc_pv_connected": "Hay paneles solares conectados directamente a esta batería",
           "track_mac": "Volver a encontrar esta batería por su dirección MAC si cambia su dirección IP",
@@ -277,6 +278,7 @@
           "battery_capacity_kwh": "Capacidad utilizable nominal del pack de baterías. Se usa para calcular la energía almacenada y la eficiencia a partir del SOC. Pon 0 para detectarla automáticamente en modelos/packs compatibles. Introduce un valor positivo para sustituir la detección o si los packs son desconocidos. Sessy requiere su capacidad real.",
           "sessy_plus_inverter_phases": "Automático usa la fase que el Sessy indica para cada inversor. Elija un orden fijo si no coincide con los nombres de fase de su contador (por ejemplo L3/L2/L1 si el inversor 1 está en la fase L3 del contador).",
           "sessy_plus_standby_compensation_w": "Consumo en reposo que un inversor Sessy Plus inactivo indica pero que un medidor externo no ve (unos 25 W por inversor, 75 W en total). Se descuenta de la potencia de la batería y del inversor mientras ese inversor no tenga consigna. 0 = desactivado.",
+          "sessy_plus_excluded_inverter": "Deja un inversor fuera del control, por ejemplo mientras muestra un fallo. Siempre recibe consigna 0 y la potencia se reparte entre los otros dos (como máximo 5.000 W). El control por fase de la protección trifásica queda desactivado.",
           "battery_phase": "Fase AC física (L1/L2/L3) donde está cableada esta batería, o Sin asignar si queda fuera del esquema de fases protegidas. Una batería sin fase queda fuera de la envolvente trifásica y sigue funcionando normalmente en automático.",
           "dc_pv_connected": "Solo Venus A/D. Actívalo cuando haya paneles conectados a las entradas MPPT de la batería. Desactívalo si esas entradas no se usan para que la potencia de batería siga basándose en la potencia AC sin añadir producción MPPT.",
           "track_mac": "La dirección MAC es la dirección física permanente de la batería: a diferencia de la dirección IP de arriba, no cambia nunca. Home Assistant la usa para volver a encontrar la batería y actualizar la dirección IP por sí solo. Detrás de un puente Wi-Fi a Ethernet o de un adaptador PLC, la dirección que ves es la del propio adaptador y la comparte todo lo que hay detrás, así que el seguimiento solo funciona si hay una única batería detrás de ese adaptador.",
@@ -1233,6 +1235,7 @@
           "battery_capacity_kwh": "Capacidad nominal de la batería (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: fase de los inversores 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: compensación de reposo por inversor (W)",
+          "sessy_plus_excluded_inverter": "Sessy Plus: inversor excluido del control",
           "battery_phase": "Fase física de la batería",
           "dc_pv_connected": "Hay paneles solares conectados directamente a esta batería",
           "track_mac": "Volver a encontrar esta batería por su dirección MAC si cambia su dirección IP",
@@ -1248,6 +1251,7 @@
           "battery_capacity_kwh": "Capacidad utilizable nominal del pack de baterías. Se usa para calcular la energía almacenada y la eficiencia a partir del SOC. Pon 0 para detectarla automáticamente en modelos/packs compatibles. Introduce un valor positivo para sustituir la detección o si los packs son desconocidos. Sessy requiere su capacidad real.",
           "sessy_plus_inverter_phases": "Automático usa la fase que el Sessy indica para cada inversor. Elija un orden fijo si no coincide con los nombres de fase de su contador (por ejemplo L3/L2/L1 si el inversor 1 está en la fase L3 del contador).",
           "sessy_plus_standby_compensation_w": "Consumo en reposo que un inversor Sessy Plus inactivo indica pero que un medidor externo no ve (unos 25 W por inversor, 75 W en total). Se descuenta de la potencia de la batería y del inversor mientras ese inversor no tenga consigna. 0 = desactivado.",
+          "sessy_plus_excluded_inverter": "Deja un inversor fuera del control, por ejemplo mientras muestra un fallo. Siempre recibe consigna 0 y la potencia se reparte entre los otros dos (como máximo 5.000 W). El control por fase de la protección trifásica queda desactivado.",
           "battery_phase": "Fase AC física (L1/L2/L3) donde está cableada esta batería, o Sin asignar si queda fuera del esquema de fases protegidas. Una batería sin fase queda fuera de la envolvente trifásica y sigue funcionando normalmente en automático.",
           "dc_pv_connected": "Solo Venus A/D. Actívalo cuando haya paneles conectados a las entradas MPPT de la batería. Desactívalo si esas entradas no se usan para que la potencia de batería siga basándose en la potencia AC sin añadir producción MPPT.",
           "track_mac": "La dirección MAC es la dirección física permanente de la batería: a diferencia de la dirección IP de arriba, no cambia nunca. Home Assistant la usa para volver a encontrar la batería y actualizar la dirección IP por sí solo. Detrás de un puente Wi-Fi a Ethernet o de un adaptador PLC, la dirección que ves es la del propio adaptador y la comparte todo lo que hay detrás, así que el seguimiento solo funciona si hay una única batería detrás de ese adaptador.",
@@ -1814,6 +1818,14 @@
         "fast": "Rápida: 2s",
         "normal": "Normal: 3s",
         "conservative": "Conservadora: 5s (predeterminada, recomendada por Indevolt)"
+      }
+    },
+    "sessy_plus_excluded_inverter": {
+      "options": {
+        "none": "Ninguno (controlar los tres)",
+        "0": "Inversor 1 (índice Sessy 0)",
+        "1": "Inversor 2 (índice Sessy 1)",
+        "2": "Inversor 3 (índice Sessy 2)"
       }
     },
     "sessy_plus_inverter_phases": {

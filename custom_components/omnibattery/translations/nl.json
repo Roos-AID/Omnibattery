@@ -262,6 +262,7 @@
           "battery_capacity_kwh": "Nominale batterijcapaciteit (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: fase van omvormer 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: standby-compensatie per omvormer (W)",
+          "sessy_plus_excluded_inverter": "Sessy Plus: omvormer uitgesloten van sturing",
           "battery_phase": "Fysieke batterijfase",
           "dc_pv_connected": "Zonnepanelen zijn rechtstreeks op deze batterij aangesloten",
           "track_mac": "Deze batterij terugvinden via het MAC-adres als het IP-adres verandert",
@@ -277,6 +278,7 @@
           "battery_capacity_kwh": "Nominale bruikbare capaciteit van het batterijpakket. Deze wordt gebruikt om opgeslagen energie en efficiëntie uit SOC te berekenen. Stel 0 in voor automatische detectie van ondersteunde batterijmodellen/pakketten. Voer een positieve waarde in om de detectie te overschrijven of als de pakketten onbekend zijn. Voor Sessy is de werkelijke capaciteit verplicht.",
           "sessy_plus_inverter_phases": "Automatisch gebruikt de fase die de Sessy per omvormer meldt. Kies een vaste volgorde als die niet overeenkomt met de fasenamen van je netmeter (bijvoorbeeld L3/L2/L1 als omvormer 1 op meterfase L3 zit).",
           "sessy_plus_standby_compensation_w": "Standby-verbruik dat een stilstaande Sessy Plus-omvormer meldt maar een externe meter niet ziet (ongeveer 25 W per omvormer, 75 W in totaal). Dit wordt uit het batterij- en omvormervermogen gelaten zolang die omvormer geen setpoint heeft. 0 = uit.",
+          "sessy_plus_excluded_inverter": "Laat één omvormer buiten de sturing, bijvoorbeeld zolang die een fout geeft. Die krijgt altijd setpoint 0 en het vermogen wordt over de andere twee verdeeld (maximaal 5.000 W). Sturing per fase door de driefasenbeveiliging staat dan uit.",
           "battery_phase": "Fysieke AC-fase (L1/L2/L3) waarop deze batterij is aangesloten, L1 + L2 + L3 voor een driefasige batterij die zijn vermogen gelijk over de fasen verdeelt (elke fase draagt een derde), of Niet toegewezen buiten het beschermde faseschema. Een batterij zonder fase valt buiten de driefasenbeveiliging en blijft normaal automatisch werken.",
           "dc_pv_connected": "Alleen Venus A/D. Schakel dit in wanneer zonnepanelen op de MPPT-ingangen van de batterij zijn aangesloten. Schakel het uit wanneer die ingangen ongebruikt zijn, zodat het batterijvermogen op AC-vermogen gebaseerd blijft zonder MPPT-productie toe te voegen.",
           "track_mac": "Het MAC-adres is het permanente hardware-adres van de batterij: anders dan het IP-adres hierboven verandert het nooit. Home Assistant gebruikt het om de batterij terug te vinden en het IP-adres zelf bij te werken. Achter een wifi-naar-LAN-bridge of een powerline-adapter is het zichtbare adres dat van de adapter zelf, gedeeld met alles erachter, dus het bijhouden werkt alleen zolang er één batterij achter die adapter zit.",
@@ -1233,6 +1235,7 @@
           "battery_capacity_kwh": "Nominale batterijcapaciteit (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: fase van omvormer 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: standby-compensatie per omvormer (W)",
+          "sessy_plus_excluded_inverter": "Sessy Plus: omvormer uitgesloten van sturing",
           "battery_phase": "Fysieke batterijfase",
           "dc_pv_connected": "Zonnepanelen zijn rechtstreeks op deze batterij aangesloten",
           "track_mac": "Deze batterij terugvinden via het MAC-adres als het IP-adres verandert",
@@ -1248,6 +1251,7 @@
           "battery_capacity_kwh": "Nominale bruikbare capaciteit van het batterijpakket. Deze wordt gebruikt om opgeslagen energie en efficiëntie uit SOC te berekenen. Stel 0 in voor automatische detectie van ondersteunde batterijmodellen/pakketten. Voer een positieve waarde in om de detectie te overschrijven of als de pakketten onbekend zijn. Voor Sessy is de werkelijke capaciteit verplicht.",
           "sessy_plus_inverter_phases": "Automatisch gebruikt de fase die de Sessy per omvormer meldt. Kies een vaste volgorde als die niet overeenkomt met de fasenamen van je netmeter (bijvoorbeeld L3/L2/L1 als omvormer 1 op meterfase L3 zit).",
           "sessy_plus_standby_compensation_w": "Standby-verbruik dat een stilstaande Sessy Plus-omvormer meldt maar een externe meter niet ziet (ongeveer 25 W per omvormer, 75 W in totaal). Dit wordt uit het batterij- en omvormervermogen gelaten zolang die omvormer geen setpoint heeft. 0 = uit.",
+          "sessy_plus_excluded_inverter": "Laat één omvormer buiten de sturing, bijvoorbeeld zolang die een fout geeft. Die krijgt altijd setpoint 0 en het vermogen wordt over de andere twee verdeeld (maximaal 5.000 W). Sturing per fase door de driefasenbeveiliging staat dan uit.",
           "battery_phase": "Fysieke AC-fase (L1/L2/L3) waarop deze batterij is aangesloten, L1 + L2 + L3 voor een driefasige batterij die zijn vermogen gelijk over de fasen verdeelt (elke fase draagt een derde), of Niet toegewezen buiten het beschermde faseschema. Een batterij zonder fase valt buiten de driefasenbeveiliging en blijft normaal automatisch werken.",
           "dc_pv_connected": "Alleen Venus A/D. Schakel dit in wanneer zonnepanelen op de MPPT-ingangen van de batterij zijn aangesloten. Schakel het uit wanneer die ingangen ongebruikt zijn, zodat het batterijvermogen op AC-vermogen gebaseerd blijft zonder MPPT-productie toe te voegen.",
           "track_mac": "Het MAC-adres is het permanente hardware-adres van de batterij: anders dan het IP-adres hierboven verandert het nooit. Home Assistant gebruikt het om de batterij terug te vinden en het IP-adres zelf bij te werken. Achter een wifi-naar-LAN-bridge of een powerline-adapter is het zichtbare adres dat van de adapter zelf, gedeeld met alles erachter, dus het bijhouden werkt alleen zolang er één batterij achter die adapter zit.",
@@ -1814,6 +1818,14 @@
         "fast": "Snel: 2s",
         "normal": "Normaal: 3s",
         "conservative": "Conservatief: 5s (standaard, aanbevolen door Indevolt)"
+      }
+    },
+    "sessy_plus_excluded_inverter": {
+      "options": {
+        "none": "Geen (alle drie sturen)",
+        "0": "Omvormer 1 (Sessy-index 0)",
+        "1": "Omvormer 2 (Sessy-index 1)",
+        "2": "Omvormer 3 (Sessy-index 2)"
       }
     },
     "sessy_plus_inverter_phases": {

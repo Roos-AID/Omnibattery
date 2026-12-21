@@ -562,3 +562,83 @@ async def test_limits_step_offers_the_standby_compensation():
     marker, selector = fields["sessy_plus_standby_compensation_w"]
     assert marker.default() == 0
     assert selector.config["max"] == 100
+
+
+def _excluding_driver(session, *indexes):
+    driver = SessyPlusDriver("plus.local", session=session)
+    driver.set_excluded_inverters(frozenset(indexes))
+    return driver
+
+
+def test_excluded_inverter_shrinks_the_envelope_and_drops_per_phase_control():
+    caps = _excluding_driver(MagicMock(closed=False), 2).capabilities
+    assert caps.max_charge_power_w == 5000
+    assert caps.max_discharge_power_w == 5000
+    assert caps.per_phase_setpoint is False
+    # Excluding every inverter is refused: all three stay controlled.
+    caps = _excluding_driver(MagicMock(closed=False), 0, 1, 2).capabilities
+    assert caps.max_charge_power_w == 7500 and caps.per_phase_setpoint is True
+
+
+@pytest.mark.asyncio
+async def test_excluded_inverter_gets_zero_and_the_rest_share_the_command():
+    session = _session()
+    driver = _excluding_driver(session, 2)
+    result = await driver.apply_setpoint(3001, read_back=False)
+    assert result.ok and result.net_power_w == 3001
+    assert session.post.call_args_list[1].kwargs["json"] == {"distributed": [
+        {"inverter_index": 0, "setpoint": -1501},
+        {"inverter_index": 1, "setpoint": -1500},
+        {"inverter_index": 2, "setpoint": 0},
+    ]}
+    assert result.applied["plus_inverter3_setpoint"] == 0
+
+
+@pytest.mark.asyncio
+async def test_excluded_inverter_caps_the_command_and_ignores_a_phase_split():
+    session = _session()
+    driver = _excluding_driver(session, 0)
+    result = await driver.apply_setpoint(
+        -7000, read_back=False, phase_split={"l1": -2500, "l2": -2500, "l3": -2000}
+    )
+    assert result.net_power_w == -5000
+    assert session.post.call_args_list[1].kwargs["json"] == {"distributed": [
+        {"inverter_index": 0, "setpoint": 0},
+        {"inverter_index": 1, "setpoint": 2500},
+        {"inverter_index": 2, "setpoint": 2500},
+    ]}
+
+
+@pytest.mark.asyncio
+async def test_excluded_inverter_idle_command_stays_a_plain_zero():
+    session = _session()
+    await _excluding_driver(session, 2).apply_setpoint(0, read_back=False)
+    assert session.post.call_args_list[1].kwargs["json"] == {"setpoint": 0}
+
+
+@pytest.mark.asyncio
+async def test_excluded_inverter_read_back_confirms_the_two_inverter_total():
+    session = _session((200, _with_setpoints(-1000, -1000, 0)))
+    result = await _excluding_driver(session, 2).apply_setpoint(2000)
+    assert result.confirmed is True
+
+
+def test_excluded_inverter_option_is_read_from_the_battery_config():
+    context = SimpleNamespace(max_charge_power_w=7500, max_discharge_power_w=7500)
+    config = {"host": "plus.local", "port": 80, "sessy_plus_excluded_inverter": "2"}
+    assert SessyPlusDriver.from_config(config, context)._excluded == {2}
+    assert SessyPlusDriver.from_config({**config, "sessy_plus_excluded_inverter": "none"}, context)._excluded == frozenset()
+    assert SessyPlusDriver.from_config({"host": "plus.local", "port": 80}, context)._excluded == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_limits_step_offers_the_excluded_inverter():
+    flow = MarstekVenusConfigFlow()
+    flow.config_data = {"num_batteries": 1}
+    flow._current_battery_data = {"brand": "sessy_plus"}
+
+    form = await flow.async_step_battery_limits()
+    fields = {marker.schema: (marker, selector) for marker, selector in form["data_schema"].schema.items()}
+    marker, selector = fields["sessy_plus_excluded_inverter"]
+    assert marker.default() == "none"
+    assert selector.config["options"] == ["none", "0", "1", "2"]

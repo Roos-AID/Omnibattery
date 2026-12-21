@@ -33,6 +33,13 @@ the PV energy per phase. When the driver finds it on connect it reports
 ``has_energy_counters`` and reads those totals, like the dongle's
 ``/api/v1/energy/status``; on older firmware (HTTP 404) Omnibattery keeps
 integrating battery power instead.
+
+Excluded inverter: the user can leave one inverter out of control (for
+example while it reports a fault). It then always gets setpoint 0 and every
+non-zero command is sent ``distributed`` and split evenly over the other
+inverters; the envelope shrinks to 2,500 W per controlled inverter and the
+driver stops declaring ``per_phase_setpoint`` (the phase protection then
+assumes an even three-phase share again).
 """
 
 from __future__ import annotations
@@ -53,9 +60,11 @@ import aiohttp
 
 from .sessy import _API_STRATEGY, _HTTP_TIMEOUT, SessyLocalDriver
 from .sessy_plus_flow import (
+    CONF_EXCLUDED_INVERTER,
     CONF_INVERTER_PHASES,
     CONF_STANDBY_COMPENSATION_W,
     SESSY_PLUS_SETUP,
+    excluded_inverters,
     inverter_phase_order,
     standby_compensation_w,
 )
@@ -196,6 +205,13 @@ def _standby_corrected(power: float, setpoint: Optional[float], standby_w: float
     return min(0, power + standby_w)
 
 
+def _even_split(total: int, parts: int) -> list[int]:
+    """``total`` in ``parts`` whole watts that differ by at most 1 W."""
+    quotient, remainder = divmod(abs(int(total)), parts)
+    sign = -1 if total < 0 else 1
+    return [sign * (quotient + (1 if i < remainder else 0)) for i in range(parts)]
+
+
 def parse_power_status(status: dict, standby_w: float = 0) -> dict:
     """Map a ``/api/v2/power/status`` body to Omnibattery keys (raw units).
 
@@ -314,6 +330,7 @@ class SessyPlusDriver(SessyLocalDriver):
         driver = super().from_config(battery_config, context)
         driver.set_inverter_phase_order(inverter_phase_order(battery_config.get(CONF_INVERTER_PHASES)))
         driver.set_standby_compensation(standby_compensation_w(battery_config.get(CONF_STANDBY_COMPENSATION_W)))
+        driver.set_excluded_inverters(excluded_inverters(battery_config.get(CONF_EXCLUDED_INVERTER)))
         return driver
 
     def __init__(
@@ -346,6 +363,8 @@ class SessyPlusDriver(SessyLocalDriver):
         self._fixed_inverter_phases = False
         # Standby draw per idle inverter to leave out of the reported power.
         self._standby_w = 0
+        # Sessy indexes left out of control (setpoint 0, command split over the rest).
+        self._excluded: frozenset[int] = frozenset()
         self._energy_counters = False
         self._read_groups = [
             ReadGroup("high", tuple(sorted(_POWER_KEYS))),
@@ -426,6 +445,46 @@ class SessyPlusDriver(SessyLocalDriver):
             _LOGGER.info("Sessy Plus at %s: standby compensation %s W per idle inverter",
                          self._base_url, self._standby_w)
 
+    def set_excluded_inverters(self, indexes: frozenset[int]) -> None:
+        """Leave the inverters with these Sessy indexes (0..2) out of control.
+
+        At least one inverter stays controlled. The power envelope shrinks to
+        the inverters that remain, and the per-phase setpoint is no longer
+        declared: the phase protection's split assumes all three phases.
+        """
+        excluded = frozenset(i for i in indexes if 0 <= i < _INVERTER_COUNT)
+        if len(excluded) >= _INVERTER_COUNT:
+            _LOGGER.warning("Sessy Plus at %s: cannot exclude every inverter; controlling all",
+                            self._base_url)
+            excluded = frozenset()
+        self._excluded = excluded
+        if not excluded:
+            return
+        ceiling = (_INVERTER_COUNT - len(excluded)) * _INVERTER_MAX_POWER_W
+        self._capabilities = dataclasses.replace(
+            self._capabilities,
+            max_charge_power_w=min(self._capabilities.max_charge_power_w, ceiling),
+            max_discharge_power_w=min(self._capabilities.max_discharge_power_w, ceiling),
+            per_phase_setpoint=False,
+        )
+        _LOGGER.warning("Sessy Plus at %s: inverter(s) %s excluded from control; at most %s W",
+                        self._base_url, ", ".join(str(i) for i in sorted(excluded)), ceiling)
+
+    def _excluding_body(self, net_power_w: int) -> tuple[dict, dict]:
+        """The ``distributed`` body and its echo with the excluded inverters at 0."""
+        active = [i for i in range(_INVERTER_COUNT) if i not in self._excluded]
+        ceiling = len(active) * _INVERTER_MAX_POWER_W
+        applied = max(-min(ceiling, self._capabilities.max_discharge_power_w),
+                      min(min(ceiling, self._capabilities.max_charge_power_w), int(net_power_w)))
+        watts = dict(zip(active, _even_split(applied, len(active))))
+        entries, echo = [], {}
+        for index in range(_INVERTER_COUNT):
+            # Sessy positive = generation (discharge); Omnibattery positive = charge.
+            setpoint = -watts.get(index, 0)
+            entries.append({"inverter_index": index, "setpoint": setpoint})
+            echo[f"plus_inverter{index + 1}_setpoint"] = setpoint
+        return {"distributed": entries}, echo
+
     def _per_phase(self, data: dict, kind: str) -> Optional[dict[str, float]]:
         """Per-inverter values from ``data`` by phase, in Omnibattery sign."""
         values: dict[str, float] = {}
@@ -493,6 +552,9 @@ class SessyPlusDriver(SessyLocalDriver):
                              read_back: bool = True,
                              phase_split: Optional[dict[str, float]] = None) -> SetpointResult:
         distributed = self._distributed_body(phase_split) if phase_split and net_power_w else None
+        if self._excluded and net_power_w:
+            # Even over the controlled inverters; a phase split would need all three.
+            distributed = self._excluding_body(net_power_w)
         if distributed is None:
             result = await super().apply_setpoint(net_power_w, mode_hint=mode_hint, read_back=False)
         else:
