@@ -100,6 +100,40 @@ def excluded_inverters(value: Any) -> frozenset[int]:
     return frozenset()
 
 
+# Power budget per inverter. The Plus is rated 2 kW per phase continuous and
+# 2.5 kW per inverter for a short while. With a continuous limit set, an
+# inverter may run above it for at most ``peak minutes`` and then stays at the
+# continuous limit until it has spent as long at or below it (0 W = off).
+CONF_CONTINUOUS_POWER_W = "sessy_plus_continuous_power_w"
+CONTINUOUS_POWER_MIN_W = 500
+CONTINUOUS_POWER_MAX_W = 2500
+CONF_PEAK_MINUTES = "sessy_plus_peak_minutes"
+PEAK_MINUTES_DEFAULT = 10
+PEAK_MINUTES_MAX = 60
+
+
+def continuous_power_w(value: Any) -> int:
+    """Stored continuous limit per inverter in W; 0 (off) when unset or invalid."""
+    try:
+        watts = int(round(float(value)))
+    except (TypeError, ValueError):
+        return 0
+    if watts <= 0:
+        return 0
+    return max(CONTINUOUS_POWER_MIN_W, min(CONTINUOUS_POWER_MAX_W, watts))
+
+
+def peak_minutes(value: Any) -> int:
+    """Stored peak minutes above the continuous limit, clamped; default when unset."""
+    if value is None:
+        return PEAK_MINUTES_DEFAULT
+    try:
+        minutes = int(round(float(value)))
+    except (TypeError, ValueError):
+        return PEAK_MINUTES_DEFAULT
+    return max(0, min(PEAK_MINUTES_MAX, minutes))
+
+
 class _SessyPlusSetup(_SessySetup):
     """Sessy forms plus the inverter phases, standby compensation and an excluded inverter."""
 
@@ -140,6 +174,23 @@ class _SessyPlusSetup(_SessySetup):
                 mode=SelectSelectorMode.DROPDOWN,
             )
         )
+        continuous, peak = 0, PEAK_MINUTES_DEFAULT
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            saved_battery = ctx.battery | battery_data
+            continuous = continuous_power_w(saved_battery.get(CONF_CONTINUOUS_POWER_W))
+            peak = peak_minutes(saved_battery.get(CONF_PEAK_MINUTES))
+        fields[vol.Required(CONF_CONTINUOUS_POWER_W, default=continuous)] = NumberSelector(
+            NumberSelectorConfig(
+                min=0, max=CONTINUOUS_POWER_MAX_W, step=50,
+                unit_of_measurement="W", mode=NumberSelectorMode.BOX,
+            )
+        )
+        fields[vol.Required(CONF_PEAK_MINUTES, default=peak)] = NumberSelector(
+            NumberSelectorConfig(
+                min=0, max=PEAK_MINUTES_MAX, step=1,
+                unit_of_measurement="min", mode=NumberSelectorMode.BOX,
+            )
+        )
         return fields
 
     def finalize_limits(
@@ -157,6 +208,8 @@ class _SessyPlusSetup(_SessySetup):
         merged[CONF_EXCLUDED_INVERTER] = (
             value if value in EXCLUDED_INVERTER_OPTIONS else EXCLUDED_INVERTER_NONE
         )
+        merged[CONF_CONTINUOUS_POWER_W] = continuous_power_w(user_input.get(CONF_CONTINUOUS_POWER_W, 0))
+        merged[CONF_PEAK_MINUTES] = peak_minutes(user_input.get(CONF_PEAK_MINUTES))
 
 
 SESSY_PLUS_SETUP = _SessyPlusSetup(

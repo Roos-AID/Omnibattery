@@ -642,3 +642,95 @@ async def test_limits_step_offers_the_excluded_inverter():
     marker, selector = fields["sessy_plus_excluded_inverter"]
     assert marker.default() == "none"
     assert selector.config["options"] == ["none", "0", "1", "2"]
+
+
+def _budget_driver(session, continuous=2000, minutes=10, excluded=()):
+    driver = SessyPlusDriver("plus.local", session=session)
+    driver.set_excluded_inverters(frozenset(excluded))
+    driver.set_power_budget(continuous, minutes)
+    return driver
+
+
+def test_capped_split_fills_evenly_up_to_each_cap():
+    from custom_components.omnibattery.drivers.sessy_plus import _capped_split
+    assert _capped_split(4500, {0: 2500, 1: 2500, 2: 2000}) == {0: 1500, 1: 1500, 2: 1500}
+    assert _capped_split(6500, {0: 2500, 1: 2500, 2: 1000}) == {0: 2500, 1: 2500, 2: 1000}
+    assert _capped_split(-5000, {0: 2000, 1: 2500}) == {0: -2000, 1: -2500}
+    assert _capped_split(9000, {0: 2000, 2: 2000}) == {0: 2000, 2: 2000}
+
+
+def test_power_budget_off_by_default_and_at_the_hardware_ceiling():
+    driver = SessyPlusDriver("plus.local", session=MagicMock(closed=False))
+    assert driver.dynamic_charge_limit_w({}) is None
+    driver.set_power_budget(2500, 10)
+    assert driver.dynamic_discharge_limit_w({}) is None
+
+
+@pytest.mark.asyncio
+async def test_power_budget_allows_a_peak_then_holds_the_continuous_limit():
+    driver = _budget_driver(MagicMock(closed=False), excluded=(2,))
+    assert driver.dynamic_charge_limit_w({}) == 5000
+    peak = _with_setpoints(-2500, -2500, 0)
+    driver._track_budget(peak, now=0.0)
+    for minute in range(1, 10):
+        driver._track_budget(peak, now=minute * 60.0)
+    assert driver.dynamic_charge_limit_w({}) == 5000  # 9 min spent
+    driver._track_budget(peak, now=600.0)
+    assert driver.dynamic_charge_limit_w({}) == 4000  # budget spent: 2 x 2000 W
+    # Held until as long at or below the limit.
+    at_limit = _with_setpoints(-2000, -2000, 0)
+    driver._track_budget(at_limit, now=900.0)
+    assert driver.dynamic_charge_limit_w({}) == 4000
+    driver._track_budget(at_limit, now=1020.0)  # gap capped at 120 s per read
+    for t in range(1080, 1400, 60):
+        driver._track_budget(at_limit, now=float(t))
+    assert driver.dynamic_charge_limit_w({}) == 5000
+
+
+@pytest.mark.asyncio
+async def test_power_budget_caps_the_sent_setpoint_per_inverter():
+    session = _session()
+    driver = _budget_driver(session)
+    driver._held[1] = True
+    result = await driver.apply_setpoint(7500, read_back=False)
+    assert result.net_power_w == 7000
+    assert session.post.call_args_list[1].kwargs["json"] == {"distributed": [
+        {"inverter_index": 0, "setpoint": -2500},
+        {"inverter_index": 1, "setpoint": -2000},
+        {"inverter_index": 2, "setpoint": -2500},
+    ]}
+
+
+@pytest.mark.asyncio
+async def test_power_budget_cuts_a_phase_split_to_the_caps():
+    session = _session()
+    driver = _budget_driver(session, minutes=0)
+    await driver.apply_setpoint(-6000, read_back=False,
+                                phase_split={"l1": -2500, "l2": -2500, "l3": -1000})
+    assert session.post.call_args_list[1].kwargs["json"] == {"distributed": [
+        {"inverter_index": 0, "setpoint": 2000},
+        {"inverter_index": 1, "setpoint": 2000},
+        {"inverter_index": 2, "setpoint": 1000},
+    ]}
+
+
+def test_power_budget_options_are_read_from_the_battery_config():
+    context = SimpleNamespace(max_charge_power_w=7500, max_discharge_power_w=7500)
+    config = {"host": "plus.local", "port": 80,
+              "sessy_plus_continuous_power_w": 2000, "sessy_plus_peak_minutes": 15}
+    driver = SessyPlusDriver.from_config(config, context)
+    assert (driver._continuous_w, driver._peak_s) == (2000, 900.0)
+    driver = SessyPlusDriver.from_config({"host": "plus.local", "port": 80}, context)
+    assert (driver._continuous_w, driver._peak_s) == (0, 600.0)
+
+
+@pytest.mark.asyncio
+async def test_limits_step_offers_the_power_budget():
+    flow = MarstekVenusConfigFlow()
+    flow.config_data = {"num_batteries": 1}
+    flow._current_battery_data = {"brand": "sessy_plus"}
+
+    form = await flow.async_step_battery_limits()
+    fields = {marker.schema: (marker, selector) for marker, selector in form["data_schema"].schema.items()}
+    assert fields["sessy_plus_continuous_power_w"][0].default() == 0
+    assert fields["sessy_plus_peak_minutes"][0].default() == 10
