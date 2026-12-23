@@ -45,8 +45,8 @@ Power budget: with a continuous limit per inverter set (the Plus is rated
 2 kW per phase continuous, 2.5 kW peak), an inverter may run above it for at
 most the configured peak minutes. The driver counts that time from the
 ``actual_setpoint_power`` of every status read; once the budget is spent the
-inverter is held at the continuous limit until it has spent as long at or
-below it. Every non-zero command is then sent ``distributed`` so each inverter
+inverter is held at the continuous limit until it has spent as long clearly
+below it (running at the limit keeps it held). Every non-zero command is then sent ``distributed`` so each inverter
 gets its own cap, and ``dynamic_*_limit_w`` report the live total so the
 allocation follows.
 """
@@ -96,6 +96,8 @@ _MAX_DISCHARGE_POWER_W = _INVERTER_COUNT * _INVERTER_MAX_POWER_W
 
 # Longest gap between two status reads counted for the power budget.
 _BUDGET_MAX_STEP_S = 120.0
+# Below the continuous limit by at least this much counts as recovery.
+_BUDGET_RECOVERY_MARGIN_W = 100
 
 # operating_state flag -> Omnibattery key
 _PHASE_NAMES = {1: "l1", 2: "l2", 3: "l3"}
@@ -543,8 +545,18 @@ class SessyPlusDriver(SessyLocalDriver):
             index, setpoint = inv.get("index"), _number(inv.get("actual_setpoint_power"))
             if not (isinstance(index, int) and index in self._overload_s) or setpoint is None:
                 continue
-            above = abs(setpoint) > self._continuous_w + _INVERTER_COUNT
-            used = self._overload_s[index] + (step if above else -step)
+            # Above the limit spends the peak budget; only clearly below it
+            # (less demand) earns it back. Running at the limit, as a held
+            # inverter does under a continuing load, keeps the budget as it is,
+            # so a long charge stays at the continuous power.
+            watts = abs(setpoint)
+            if watts > self._continuous_w + _INVERTER_COUNT:
+                delta = step
+            elif watts < self._continuous_w - _BUDGET_RECOVERY_MARGIN_W:
+                delta = -step
+            else:
+                delta = 0.0
+            used = self._overload_s[index] + delta
             self._overload_s[index] = max(0.0, min(self._peak_s, used))
             if not self._held[index] and self._overload_s[index] >= self._peak_s:
                 self._held[index] = True

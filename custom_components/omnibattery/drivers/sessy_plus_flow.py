@@ -103,7 +103,8 @@ def excluded_inverters(value: Any) -> frozenset[int]:
 # Power budget per inverter. The Plus is rated 2 kW per phase continuous and
 # 2.5 kW per inverter for a short while. With a continuous limit set, an
 # inverter may run above it for at most ``peak minutes`` and then stays at the
-# continuous limit until it has spent as long at or below it (0 W = off).
+# continuous limit while the load lasts, until it has spent as long clearly
+# below it (0 W = off).
 CONF_CONTINUOUS_POWER_W = "sessy_plus_continuous_power_w"
 CONTINUOUS_POWER_MIN_W = 500
 CONTINUOUS_POWER_MAX_W = 2500

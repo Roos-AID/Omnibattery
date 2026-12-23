@@ -677,13 +677,17 @@ async def test_power_budget_allows_a_peak_then_holds_the_continuous_limit():
     assert driver.dynamic_charge_limit_w({}) == 5000  # 9 min spent
     driver._track_budget(peak, now=600.0)
     assert driver.dynamic_charge_limit_w({}) == 4000  # budget spent: 2 x 2000 W
-    # Held until as long at or below the limit.
-    at_limit = _with_setpoints(-2000, -2000, 0)
-    driver._track_budget(at_limit, now=900.0)
-    assert driver.dynamic_charge_limit_w({}) == 4000
-    driver._track_budget(at_limit, now=1020.0)  # gap capped at 120 s per read
-    for t in range(1080, 1400, 60):
+    # A continuing load at the limit keeps the inverters held, however long.
+    at_limit = _with_setpoints(-2000, -1950, 0)
+    for t in range(660, 4200, 60):
         driver._track_budget(at_limit, now=float(t))
+    assert driver.dynamic_charge_limit_w({}) == 4000
+    # Only as long clearly below the limit earns the peak back.
+    lower = _with_setpoints(-1500, -1500, 0)
+    for t in range(4200, 4740, 60):  # last tick at the limit was 4140
+        driver._track_budget(lower, now=float(t))
+    assert driver.dynamic_charge_limit_w({}) == 4000  # 540 s below: not yet
+    driver._track_budget(lower, now=4740.0)
     assert driver.dynamic_charge_limit_w({}) == 5000
 
 
