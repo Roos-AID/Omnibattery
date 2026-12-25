@@ -262,7 +262,6 @@
           "battery_capacity_kwh": "Capacitat nominal de la bateria (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: fase dels inversors 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: compensació de repòs per inversor (W)",
-          "sessy_plus_excluded_inverter": "Sessy Plus: inversor exclòs del control",
           "sessy_plus_continuous_power_w": "Sessy Plus: potència contínua per inversor (W)",
           "sessy_plus_peak_minutes": "Sessy Plus: minuts de pic per sobre de la potència contínua",
           "battery_phase": "Fase física de la bateria",
@@ -280,7 +279,6 @@
           "battery_capacity_kwh": "Capacitat útil nominal del pack de bateries. Es fa servir per calcular energia emmagatzemada i eficiència a partir del SOC. Posa 0 per detectar-la automàticament en models/packs compatibles. Introdueix un valor positiu per substituir la detecció o si els packs són desconeguts. Sessy requereix la capacitat real.",
           "sessy_plus_inverter_phases": "Automàtic fa servir la fase que el Sessy indica per a cada inversor. Trieu un ordre fix si no coincideix amb els noms de fase del vostre comptador (per exemple L3/L2/L1 si l'inversor 1 és a la fase L3 del comptador).",
           "sessy_plus_standby_compensation_w": "Consum en repòs que un inversor Sessy Plus inactiu indica però que un comptador extern no veu (uns 25 W per inversor, 75 W en total). Es descompta de la potència de la bateria i de l'inversor mentre aquest inversor no tingui consigna. 0 = desactivat.",
-          "sessy_plus_excluded_inverter": "Deixa un inversor fora del control, per exemple mentre mostra una avaria. Sempre rep consigna 0 i la potència es reparteix entre els altres dos (com a màxim 5.000 W). El control per fase de la protecció trifàsica queda desactivat.",
           "sessy_plus_continuous_power_w": "Potència que un inversor pot lliurar de manera prolongada (el Sessy Plus està especificat a 2.000 W per fase en continu). Per sobre, fins a 2.500 W, només durant els minuts de pic de sota; després l'inversor es manté en aquest límit mentre duri la càrrega i només torna a pujar després de funcionar el mateix temps per sota d'ell. 0 = desactivat.",
           "sessy_plus_peak_minutes": "Quant de temps pot cada inversor funcionar per sobre de la potència contínua abans de mantenir-se en aquest límit, per exemple per a un pic breu de peak shaving. 0 = mai per sobre de la potència contínua.",
           "battery_phase": "Fase AC física (L1/L2/L3) on està cablejada aquesta bateria, o Sense assignar si queda fora de l'esquema de fases protegides. Una bateria sense fase queda fora de l'envolupant trifàsica i continua funcionant normalment en automàtic.",
@@ -1239,7 +1237,6 @@
           "battery_capacity_kwh": "Capacitat nominal de la bateria (kWh)",
           "sessy_plus_inverter_phases": "Sessy Plus: fase dels inversors 1, 2, 3",
           "sessy_plus_standby_compensation_w": "Sessy Plus: compensació de repòs per inversor (W)",
-          "sessy_plus_excluded_inverter": "Sessy Plus: inversor exclòs del control",
           "sessy_plus_continuous_power_w": "Sessy Plus: potència contínua per inversor (W)",
           "sessy_plus_peak_minutes": "Sessy Plus: minuts de pic per sobre de la potència contínua",
           "battery_phase": "Fase física de la bateria",
@@ -1257,7 +1254,6 @@
           "battery_capacity_kwh": "Capacitat útil nominal del pack de bateries. Es fa servir per calcular energia emmagatzemada i eficiència a partir del SOC. Posa 0 per detectar-la automàticament en models/packs compatibles. Introdueix un valor positiu per substituir la detecció o si els packs són desconeguts. Sessy requereix la capacitat real.",
           "sessy_plus_inverter_phases": "Automàtic fa servir la fase que el Sessy indica per a cada inversor. Trieu un ordre fix si no coincideix amb els noms de fase del vostre comptador (per exemple L3/L2/L1 si l'inversor 1 és a la fase L3 del comptador).",
           "sessy_plus_standby_compensation_w": "Consum en repòs que un inversor Sessy Plus inactiu indica però que un comptador extern no veu (uns 25 W per inversor, 75 W en total). Es descompta de la potència de la bateria i de l'inversor mentre aquest inversor no tingui consigna. 0 = desactivat.",
-          "sessy_plus_excluded_inverter": "Deixa un inversor fora del control, per exemple mentre mostra una avaria. Sempre rep consigna 0 i la potència es reparteix entre els altres dos (com a màxim 5.000 W). El control per fase de la protecció trifàsica queda desactivat.",
           "sessy_plus_continuous_power_w": "Potència que un inversor pot lliurar de manera prolongada (el Sessy Plus està especificat a 2.000 W per fase en continu). Per sobre, fins a 2.500 W, només durant els minuts de pic de sota; després l'inversor es manté en aquest límit mentre duri la càrrega i només torna a pujar després de funcionar el mateix temps per sota d'ell. 0 = desactivat.",
           "sessy_plus_peak_minutes": "Quant de temps pot cada inversor funcionar per sobre de la potència contínua abans de mantenir-se en aquest límit, per exemple per a un pic breu de peak shaving. 0 = mai per sobre de la potència contínua.",
           "battery_phase": "Fase AC física (L1/L2/L3) on està cablejada aquesta bateria, o Sense assignar si queda fora de l'esquema de fases protegides. Una bateria sense fase queda fora de l'envolupant trifàsica i continua funcionant normalment en automàtic.",
@@ -1826,14 +1822,6 @@
         "fast": "Ràpida: 2s",
         "normal": "Normal: 3s",
         "conservative": "Conservadora: 5s (predeterminada, recomanada per Indevolt)"
-      }
-    },
-    "sessy_plus_excluded_inverter": {
-      "options": {
-        "none": "Cap (controlar els tres)",
-        "0": "Inversor 1 (índex Sessy 0)",
-        "1": "Inversor 2 (índex Sessy 1)",
-        "2": "Inversor 3 (índex Sessy 2)"
       }
     },
     "sessy_plus_inverter_phases": {

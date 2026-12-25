@@ -83,23 +83,6 @@ def standby_compensation_w(value: Any) -> int:
     return max(0, min(STANDBY_COMPENSATION_MAX_W, watts))
 
 
-# Inverter (Sessy index 0..2) that Omnibattery leaves out of control, for
-# example while it shows a fault: it gets setpoint 0 and the command is split
-# over the other two. "none" = control all three.
-CONF_EXCLUDED_INVERTER = "sessy_plus_excluded_inverter"
-EXCLUDED_INVERTER_NONE = "none"
-EXCLUDED_INVERTER_OPTIONS = ("0", "1", "2")
-
-
-def excluded_inverters(value: Any) -> frozenset[int]:
-    """Sessy indexes of the inverters left out of control (empty when none)."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        value = str(value)
-    if value in EXCLUDED_INVERTER_OPTIONS:
-        return frozenset({int(value)})
-    return frozenset()
-
-
 # Power budget per inverter. The Plus is rated 2 kW per phase continuous and
 # 2.5 kW per inverter for a short while. With a continuous limit set, an
 # inverter may run above it for at most ``peak minutes`` and then stays at the
@@ -136,7 +119,7 @@ def peak_minutes(value: Any) -> int:
 
 
 class _SessyPlusSetup(_SessySetup):
-    """Sessy forms plus the inverter phases, standby compensation and an excluded inverter."""
+    """Sessy forms plus the inverter phases, standby compensation and power budget."""
 
     def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
         fields = super().limits_schema(battery_data, base_fields, ctx)
@@ -161,18 +144,6 @@ class _SessyPlusSetup(_SessySetup):
             NumberSelectorConfig(
                 min=0, max=STANDBY_COMPENSATION_MAX_W, step=1,
                 unit_of_measurement="W", mode=NumberSelectorMode.BOX,
-            )
-        )
-        excluded = EXCLUDED_INVERTER_NONE
-        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
-            excluded = str((ctx.battery | battery_data).get(CONF_EXCLUDED_INVERTER, EXCLUDED_INVERTER_NONE))
-        if excluded not in EXCLUDED_INVERTER_OPTIONS:
-            excluded = EXCLUDED_INVERTER_NONE
-        fields[vol.Required(CONF_EXCLUDED_INVERTER, default=excluded)] = SelectSelector(
-            SelectSelectorConfig(
-                options=[EXCLUDED_INVERTER_NONE, *EXCLUDED_INVERTER_OPTIONS],
-                translation_key=CONF_EXCLUDED_INVERTER,
-                mode=SelectSelectorMode.DROPDOWN,
             )
         )
         continuous, peak = 0, PEAK_MINUTES_DEFAULT
@@ -205,10 +176,8 @@ class _SessyPlusSetup(_SessySetup):
         merged[CONF_STANDBY_COMPENSATION_W] = standby_compensation_w(
             user_input.get(CONF_STANDBY_COMPENSATION_W, 0)
         )
-        value = user_input.get(CONF_EXCLUDED_INVERTER, EXCLUDED_INVERTER_NONE)
-        merged[CONF_EXCLUDED_INVERTER] = (
-            value if value in EXCLUDED_INVERTER_OPTIONS else EXCLUDED_INVERTER_NONE
-        )
+        # Withdrawn option (excluded inverter): drop it from saved batteries.
+        merged.pop("sessy_plus_excluded_inverter", None)
         merged[CONF_CONTINUOUS_POWER_W] = continuous_power_w(user_input.get(CONF_CONTINUOUS_POWER_W, 0))
         merged[CONF_PEAK_MINUTES] = peak_minutes(user_input.get(CONF_PEAK_MINUTES))
 
