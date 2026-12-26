@@ -162,7 +162,11 @@ PHASE_VALUES = (PHASE_L1, PHASE_L2, PHASE_L3)
 # Explicit selector value for a battery that is outside the protected phase
 # layout. Runtime leaves it outside the phase-protection envelope.
 PHASE_UNASSIGNED = "unassigned"
-PHASE_ASSIGNMENT_VALUES = (PHASE_UNASSIGNED, *PHASE_VALUES)
+# A three-phase battery (one inverter per phase, e.g. three 2.5 kW units) that
+# feeds L1, L2 and L3. Each phase is assumed to carry one third, unless the driver
+# takes a setpoint per phase: then the protection decides the share of each phase.
+PHASE_ALL = "l123"
+PHASE_ASSIGNMENT_VALUES = (PHASE_UNASSIGNED, *PHASE_VALUES, PHASE_ALL)
 PHASE_CONFIG = {
     PHASE_L1: (CONF_PHASE_1_CURRENT_SENSOR, CONF_PHASE_1_FUSE_SIZE),
     PHASE_L2: (CONF_PHASE_2_CURRENT_SENSOR, CONF_PHASE_2_FUSE_SIZE),
@@ -174,7 +178,7 @@ DEFAULT_PHASE_FUSE_SIZE_A = 25
 
 def normalize_battery_phase(value: object) -> str:
     """Normalize legacy/missing battery phase data to the selector value."""
-    return value if value in PHASE_VALUES else PHASE_UNASSIGNED
+    return value if value in PHASE_VALUES or value == PHASE_ALL else PHASE_UNASSIGNED
 
 
 # Battery set-points are expressed in active watts, while phase protection is
@@ -510,6 +514,8 @@ HIGH_SOC_CHARGE_TAPER_GRACE_S = 45 * 60
 # the bus-load skip-write trust the matching set-points. Set above standby self-draw
 # / metering noise so a resting battery doesn't trigger needless writes.
 IDLE_RUNAWAY_POWER_W = 100
+# Per-phase setpoint difference (W) below which a changed split is not rewritten.
+PHASE_SPLIT_TOLERANCE_W = 10
 
 # A battery freshly commanded from a move into idle is still ramping down while
 # battery_power telemetry lags (actuator settle ~3-4 s + poll grain ~3 s), so

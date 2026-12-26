@@ -81,6 +81,7 @@ from .const import (
     PHASE_L2,
     PHASE_L3,
     PHASE_VALUES,
+    PHASE_ALL,
     PHASE_UNASSIGNED,
     normalize_battery_phase,
     DEFAULT_THREE_PHASE_ENABLED,
@@ -504,6 +505,7 @@ def _battery_phase_schema(default: str | None = None):
                 {"value": PHASE_L1, "label": "L1"},
                 {"value": PHASE_L2, "label": "L2"},
                 {"value": PHASE_L3, "label": "L3"},
+                {"value": PHASE_ALL, "label": "L1 + L2 + L3"},
             ],
             translation_key="battery_phase",
             mode=SelectSelectorMode.DROPDOWN,
@@ -576,7 +578,11 @@ def _phase_assignment_is_valid(value: Any) -> bool:
     """Return whether a stored battery phase is normalized and usable."""
     # Empty values are accepted for legacy entries and normalized to the
     # explicit selector value when the form is submitted.
-    return value in PHASE_VALUES or value == PHASE_UNASSIGNED or value in (None, "")
+    return (
+        value in PHASE_VALUES
+        or value in (PHASE_ALL, PHASE_UNASSIGNED)
+        or value in (None, "")
+    )
 
 
 def _soc_selector_limits(
@@ -2330,11 +2336,11 @@ class MarstekVenusConfigFlow(
 
     def _dhcp_coordinator(self, entry: ConfigEntry, index: int):
         """Return the live coordinator of battery *index*, or None if there is none."""
+        from .infra.battery_enablement import coordinator_at
+
         data = (self.hass.data.get(DOMAIN) or {}).get(entry.entry_id) or {}
-        coordinators = data.get("coordinators") or []
-        if index >= len(coordinators):
-            return None
-        return coordinators[index]
+        # A battery whose device is disabled has no coordinator.
+        return coordinator_at(entry, data.get("coordinators") or [], index)
 
     def _dhcp_reachability_probe(self, entry: ConfigEntry):
         """Return a callable answering whether battery *index* still responds.

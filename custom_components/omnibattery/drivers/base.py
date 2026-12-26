@@ -451,6 +451,20 @@ class DriverCapabilities:
     # AC_PORT_POWER_KEY with independent PV, ``ac_power`` without (#1010).
     ac_port_metered: bool = False
 
+    # True if the battery feeds all three phases and takes a separate setpoint
+    # per phase. Three-phase current protection then splits the battery's
+    # command over L1, L2 and L3 by each phase's room, instead of assuming an
+    # equal third per phase and capping the total at three times the tightest
+    # phase. The split reaches ``apply_setpoint`` as ``phase_split``, which only
+    # drivers with this capability receive. ``per_phase_max_power_w`` is the most
+    # one phase can carry (0 = no separate per-phase ceiling).
+    per_phase_setpoint: bool = False
+    per_phase_max_power_w: int = 0
+    # True if the driver wants a small command on as few phases as possible
+    # because fewer running inverters are more efficient. Three-phase protection
+    # then asks ``preferred_phases`` before it splits the command.
+    phase_consolidation: bool = False
+
     # Approximate physical response time (seconds) after issuing a setpoint. The
     # zero-cross guard uses it to avoid commanding the opposite direction while
     # the previous command is still taking effect. Readback freshness is declared
@@ -1317,6 +1331,51 @@ class BatteryDriver(ABC):
         whose telemetry carries one overrides this and converts its sign; it
         raises ``TypeError``/``ValueError`` on a value that is not a number, like
         the other sources.
+        """
+        return None
+
+    def phase_setpoints_w(self, data: dict) -> Optional[dict[str, float]]:
+        """Setpoint applied per phase ("l1".."l3", +charge/-discharge), or None.
+
+        A driver with ``per_phase_setpoint`` reports this so an unchanged total
+        with a changed per-phase split is still written.
+        """
+        return None
+
+    def phase_limits_w(self) -> Optional[dict[str, float]]:
+        """Most each phase ("l1".."l3") may carry right now (unsigned), or None.
+
+        For a driver with ``per_phase_setpoint`` whose ceiling changes per phase
+        at runtime. Three-phase protection takes the lower of this and
+        ``per_phase_max_power_w``, so power a limited phase cannot take goes to
+        the others.
+        """
+        return None
+
+    def setpoint_exceeds_limits(self, data: dict) -> bool:
+        """True if the setpoint the battery applies is above what is allowed now.
+
+        A limit can drop while the command stays the same. The controller then
+        writes the unchanged command again, so the driver can apply the limit.
+        """
+        return False
+
+    def preferred_phases(
+        self, power_w: float, limits: dict[str, float]
+    ) -> Optional[tuple[str, ...]]:
+        """Phases that should carry ``power_w`` (unsigned), or None for all.
+
+        ``limits`` is the most each phase may take now. Only asked of a driver
+        with ``phase_consolidation``; the answer must be able to carry the power.
+        """
+        return None
+
+    def phase_powers_w(self, data: dict) -> Optional[dict[str, float]]:
+        """Measured AC power per phase ("l1".."l3", +charge/-discharge), or None.
+
+        Only a three-phase battery that measures each phase separately reports
+        this. Three-phase current protection then subtracts the real per-phase
+        battery current instead of an equal third of the total.
         """
         return None
 
