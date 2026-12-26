@@ -460,6 +460,10 @@ class DriverCapabilities:
     # one phase can carry (0 = no separate per-phase ceiling).
     per_phase_setpoint: bool = False
     per_phase_max_power_w: int = 0
+    # True if the driver wants a small command on as few phases as possible
+    # because every running inverter has a fixed loss. Three-phase protection
+    # then asks ``preferred_phases`` before it splits the command.
+    phase_consolidation: bool = False
 
     # Approximate physical response time (seconds) after issuing a setpoint. The
     # zero-cross guard uses it to avoid commanding the opposite direction while
@@ -1335,6 +1339,16 @@ class BatteryDriver(ABC):
 
         A driver with ``per_phase_setpoint`` reports this so an unchanged total
         with a changed per-phase split is still written.
+        """
+        return None
+
+    def preferred_phases(
+        self, power_w: float, limits: dict[str, float]
+    ) -> Optional[tuple[str, ...]]:
+        """Phases that should carry ``power_w`` (unsigned), or None for all.
+
+        ``limits`` is the most each phase may take now. Only asked of a driver
+        with ``phase_consolidation``; the answer must be able to carry the power.
         """
         return None
 

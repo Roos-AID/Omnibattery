@@ -1037,3 +1037,46 @@ def test_single_command_for_per_phase_battery_gets_a_split():
     assert sum(plus.phase_split_w.values()) == 6000
     assert plus.phase_split_w[PHASE_L3] == 1035
     assert {plus.phase_split_w[PHASE_L1], plus.phase_split_w[PHASE_L2]} == {2482, 2483}
+
+
+# --------------------------------------------------------------------------- #
+# Fewest inverters: the driver leaves phases idle for a small command
+# --------------------------------------------------------------------------- #
+
+def _consolidating_battery():
+    from custom_components.omnibattery.drivers.inverter_selection import InverterSelector
+    plus = _per_phase_battery()
+    selector = InverterSelector(2000)
+
+    class Driver(_PerPhaseDriver):
+        @property
+        def capabilities(self):
+            return SimpleNamespace(per_phase_setpoint=True, per_phase_max_power_w=2500,
+                                   phase_consolidation=True)
+
+        def preferred_phases(self, power_w, limits):
+            return selector.choose(power_w, limits, 0.0)
+
+    plus.driver = Driver()
+    return plus
+
+
+def test_small_command_goes_to_the_phase_with_the_most_room():
+    now = datetime.now(timezone.utc)
+    plus = _consolidating_battery()
+    # 5 A left on L1, 6 A on L3: only L2 has real room for charging.
+    limiter = _limiter(_healthy_states(now, l1=20, l3=19), [plus])
+    assert limiter.limit_allocation({plus: 1500}, True, [plus]) == {plus: 1500}
+    assert plus.phase_split_w == {PHASE_L1: 0, PHASE_L2: 1500, PHASE_L3: 0}
+
+
+def test_consolidation_never_lowers_what_the_protection_allows():
+    now = datetime.now(timezone.utc)
+    plus = _consolidating_battery()
+    # 1035 W left on every phase: 1,500 W needs two of them, 6,000 W all three.
+    limiter = _limiter(_healthy_states(now, l1=20, l2=20, l3=20), [plus])
+    assert limiter.limit_allocation({plus: 1500}, True, [plus]) == {plus: 1500}
+    assert sorted(plus.phase_split_w.values()) == [0, 750, 750]
+    limiter.begin_cycle()
+    assert limiter.limit_allocation({plus: 6000}, True, [plus]) == {plus: 3105}
+    assert set(plus.phase_split_w.values()) == {1035}

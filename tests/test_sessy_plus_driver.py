@@ -603,3 +603,55 @@ async def test_withdrawn_options_are_dropped_on_save(monkeypatch):
     SESSY_PLUS_SETUP.finalize_limits(merged, {}, {}, ctx)
     assert "sessy_plus_excluded_inverter" not in merged
     assert "sessy_plus_standby_compensation_w" not in merged
+
+
+def _sent(session):
+    return [entry["setpoint"] for entry in session.post.call_args_list[-1].kwargs["json"]["distributed"]]
+
+
+@pytest.mark.asyncio
+async def test_fewest_inverters_sends_a_small_command_to_one_inverter():
+    session = _session()
+    driver = SessyPlusDriver("plus.local", session=session)
+    assert driver.capabilities.phase_consolidation is False
+    driver.set_fewest_inverters(True)
+    assert driver.capabilities.phase_consolidation is True
+    result = await driver.apply_setpoint(-750, read_back=False)
+    assert result.net_power_w == -750
+    assert _sent(session) == [750, 0, 0]
+    await driver.apply_setpoint(-3000, read_back=False)
+    assert _sent(session) == [1500, 1500, 0]
+    await driver.apply_setpoint(7500, read_back=False)
+    assert _sent(session) == [-2500, -2500, -2500]
+
+
+@pytest.mark.asyncio
+async def test_fewest_inverters_prefers_the_phase_with_room():
+    session = _session()
+    driver = SessyPlusDriver("plus.local", session=session)
+    limits = {"l1": 200, "l2": 1000, "l3": 2500}
+    assert driver.preferred_phases(750, limits) is None  # option off
+    driver.set_fewest_inverters(True)
+    assert driver.preferred_phases(750, limits) == ("l3",)
+    # A command without a split still avoids the crowded phases.
+    await driver.apply_setpoint(750, read_back=False)
+    assert _sent(session) == [0, 0, -750]
+
+
+def test_fewest_inverters_option_is_read_from_the_battery_config():
+    context = SimpleNamespace(max_charge_power_w=7500, max_discharge_power_w=7500)
+    config = {"host": "plus.local", "port": 80}
+    assert SessyPlusDriver.from_config(config, context)._selector is None
+    on = SessyPlusDriver.from_config({**config, "sessy_plus_fewest_inverters": True,
+                                      "sessy_plus_continuous_power_w": 1500}, context)
+    assert on._selector.rated_w == 1500
+
+
+@pytest.mark.asyncio
+async def test_limits_step_offers_fewest_inverters_off_by_default():
+    flow = MarstekVenusConfigFlow()
+    flow.config_data = {"num_batteries": 1}
+    flow._current_battery_data = {"brand": "sessy_plus"}
+    form = await flow.async_step_battery_limits()
+    defaults = {m.schema: m.default() for m in form["data_schema"].schema if m.schema == "sessy_plus_fewest_inverters"}
+    assert defaults == {"sessy_plus_fewest_inverters": False}

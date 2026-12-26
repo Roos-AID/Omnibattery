@@ -407,6 +407,27 @@ class PhasePowerLimiter:
             floors[phase] += 1
         return floors
 
+    @staticmethod
+    def _consolidated_limits(
+        coordinator: Any, power: float, limits: dict[str, float]
+    ) -> dict[str, float]:
+        """``limits`` with the phases the driver leaves idle for ``power`` at 0."""
+        driver = getattr(coordinator, "driver", None)
+        capabilities = getattr(driver, "capabilities", None)
+        if getattr(capabilities, "phase_consolidation", False) is not True or power <= 0:
+            return limits
+        preferred = driver.preferred_phases(power, dict(limits))
+        if not preferred:
+            return limits
+        reduced = {
+            phase: limit if phase in preferred else 0.0
+            for phase, limit in limits.items()
+        }
+        # Never deliver less than the protection allows.
+        if sum(reduced.values()) < min(float(power), sum(limits.values())):
+            return limits
+        return reduced
+
     def _assign_three_phase_split(
         self,
         coordinator: Any,
@@ -431,6 +452,7 @@ class PhasePowerLimiter:
             phase: min(cap, math.inf if room is None else room)
             for phase, room in rooms.items()
         }
+        limits = self._consolidated_limits(coordinator, power, limits)
         split = self._whole_watts(self._water_fill(power, limits))
         self._phase_splits[coordinator] = (is_charging, split)
         sign = 1 if is_charging else -1

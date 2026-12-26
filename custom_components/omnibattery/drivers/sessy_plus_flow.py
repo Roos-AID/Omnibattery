@@ -11,6 +11,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -79,6 +80,10 @@ CONF_PEAK_MINUTES = "sessy_plus_peak_minutes"
 PEAK_MINUTES_DEFAULT = 10
 PEAK_MINUTES_MAX = 60
 
+# Use one or two inverters for a small command: each running inverter has a
+# fixed loss of about 50 W.
+CONF_FEWEST_INVERTERS = "sessy_plus_fewest_inverters"
+
 
 def continuous_power_w(value: Any) -> int:
     """Stored continuous limit per inverter in W; 0 (off) when unset or invalid."""
@@ -103,7 +108,7 @@ def peak_minutes(value: Any) -> int:
 
 
 class _SessyPlusSetup(_SessySetup):
-    """Sessy forms plus the inverter phases and power budget."""
+    """Sessy forms plus the inverter phases power budget and inverter count."""
 
     def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
         fields = super().limits_schema(battery_data, base_fields, ctx)
@@ -136,6 +141,10 @@ class _SessyPlusSetup(_SessySetup):
                 unit_of_measurement="min", mode=NumberSelectorMode.BOX,
             )
         )
+        fewest = False
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            fewest = (ctx.battery | battery_data).get(CONF_FEWEST_INVERTERS) is True
+        fields[vol.Required(CONF_FEWEST_INVERTERS, default=fewest)] = BooleanSelector()
         return fields
 
     def finalize_limits(
@@ -152,6 +161,7 @@ class _SessyPlusSetup(_SessySetup):
         merged.pop("sessy_plus_standby_compensation_w", None)
         merged[CONF_CONTINUOUS_POWER_W] = continuous_power_w(user_input.get(CONF_CONTINUOUS_POWER_W, 0))
         merged[CONF_PEAK_MINUTES] = peak_minutes(user_input.get(CONF_PEAK_MINUTES))
+        merged[CONF_FEWEST_INVERTERS] = user_input.get(CONF_FEWEST_INVERTERS) is True
 
 
 SESSY_PLUS_SETUP = _SessyPlusSetup(

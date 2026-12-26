@@ -42,6 +42,12 @@ inverter is held at the continuous limit until it has spent as long clearly
 below it (running at the limit keeps it held). Every non-zero command is then sent ``distributed`` so each inverter
 gets its own cap, and ``dynamic_*_limit_w`` report the live total so the
 allocation follows.
+
+Fewest inverters (option): each running inverter loses about 50 W whatever it
+delivers (740 W discharge measured 82 % with three inverters, 92 % with one), so
+a small command goes to one or two inverters, always sent ``distributed``. With
+three-phase protection on, the phases with room are preferred; see
+``inverter_selection``.
 """
 
 from __future__ import annotations
@@ -61,9 +67,11 @@ from .base import (
 )
 import aiohttp
 
+from .inverter_selection import InverterSelector
 from .sessy import _API_STRATEGY, _HTTP_TIMEOUT, SessyLocalDriver
 from .sessy_plus_flow import (
     CONF_CONTINUOUS_POWER_W,
+    CONF_FEWEST_INVERTERS,
     CONF_INVERTER_PHASES,
     CONF_PEAK_MINUTES,
     SESSY_PLUS_SETUP,
@@ -80,6 +88,10 @@ _SYSTEM_INFO_PATH = "/api/v1/system/info"
 _SERIAL_PREFIX = "S"
 _INVERTER_COUNT = 3
 _INVERTER_MAX_POWER_W = 2500
+_INVERTER_RATED_POWER_W = 2000  # continuous rating per inverter
+# How long the phase limits of the last protection cycle stay valid for a
+# command that arrives without a split.
+_PHASE_LIMITS_MAX_AGE_S = 120.0
 _MAX_CHARGE_POWER_W = _INVERTER_COUNT * _INVERTER_MAX_POWER_W
 _MAX_DISCHARGE_POWER_W = _INVERTER_COUNT * _INVERTER_MAX_POWER_W
 
@@ -336,6 +348,7 @@ class SessyPlusDriver(SessyLocalDriver):
         driver.set_inverter_phase_order(inverter_phase_order(battery_config.get(CONF_INVERTER_PHASES)))
         driver.set_power_budget(continuous_power_w(battery_config.get(CONF_CONTINUOUS_POWER_W)),
                                 peak_minutes(battery_config.get(CONF_PEAK_MINUTES)))
+        driver.set_fewest_inverters(battery_config.get(CONF_FEWEST_INVERTERS) is True)
         return driver
 
     def __init__(
@@ -372,6 +385,10 @@ class SessyPlusDriver(SessyLocalDriver):
         self._overload_s = dict.fromkeys(range(_INVERTER_COUNT), 0.0)
         self._held = dict.fromkeys(range(_INVERTER_COUNT), False)
         self._budget_tick: Optional[float] = None
+        # Fewest inverters: None = off (every command over all three).
+        self._selector: Optional[InverterSelector] = None
+        self._selector_tick: Optional[float] = None
+        self._phase_limits: Optional[tuple[float, dict[str, float]]] = None
         self._energy_counters = False
         self._read_groups = [
             ReadGroup("high", tuple(sorted(_POWER_KEYS))),
@@ -428,6 +445,7 @@ class SessyPlusDriver(SessyLocalDriver):
         status = await self._get_json(_STATUS_PATH)
         if status:
             self._track_budget(status)
+            self._track_usage(status)
         if status and not self._fixed_inverter_phases:
             phases = inverter_phases(status)
             if len(phases) == _INVERTER_COUNT and len(set(phases.values())) == _INVERTER_COUNT:
@@ -457,6 +475,46 @@ class SessyPlusDriver(SessyLocalDriver):
             _LOGGER.info("Sessy Plus at %s: %s W continuous per inverter, up to %s W for %s min",
                          self._base_url, self._continuous_w, _INVERTER_MAX_POWER_W,
                          int(self._peak_s // 60))
+
+    def set_fewest_inverters(self, enabled: bool) -> None:
+        """Carry a small command on one or two inverters instead of all three."""
+        rated = min(_INVERTER_RATED_POWER_W, self._continuous_w or _INVERTER_RATED_POWER_W)
+        self._selector = InverterSelector(rated) if enabled else None
+        self._capabilities = dataclasses.replace(self._capabilities, phase_consolidation=bool(enabled))
+        if enabled:
+            _LOGGER.info("Sessy Plus at %s: using as few inverters as possible", self._base_url)
+
+    def _track_usage(self, status: dict, now: Optional[float] = None) -> None:
+        """Tell the selector what each inverter has been delivering."""
+        if self._selector is None:
+            return
+        now = time.monotonic() if now is None else now
+        step = 0.0 if self._selector_tick is None else min(_BUDGET_MAX_STEP_S, max(0.0, now - self._selector_tick))
+        self._selector_tick = now
+        inverters = (status.get("sessy") or {}).get("inverters")
+        if not isinstance(inverters, list):
+            return
+        powers = {}
+        for inv in inverters:
+            if isinstance(inv, dict) and inv.get("index") in range(_INVERTER_COUNT):
+                setpoint = _number(inv.get("actual_setpoint_power"))
+                if setpoint is not None:
+                    powers[inv["index"]] = setpoint
+        self._selector.note_running(powers, step, now)
+
+    def _select_inverters(self, power_w: float, limits: dict[int, float]) -> tuple[int, ...]:
+        """Inverters for ``power_w``, within their caps and ``limits``."""
+        caps = self._inverter_caps()
+        return self._selector.choose(
+            power_w, {i: min(cap, limits.get(i, cap)) for i, cap in caps.items()}, time.monotonic())
+
+    def preferred_phases(self, power_w: float, limits: dict[str, float]) -> Optional[tuple[str, ...]]:
+        if self._selector is None or set(limits) != set(self._inverter_phases.values()):
+            return None
+        self._phase_limits = (time.monotonic(), dict(limits))
+        chosen = self._select_inverters(
+            power_w, {i: limits[phase] for i, phase in self._inverter_phases.items()})
+        return tuple(self._inverter_phases[i] for i in chosen)
 
     def _track_budget(self, status: dict, now: Optional[float] = None) -> None:
         """Count time above the continuous limit per inverter from its applied setpoint."""
@@ -529,6 +587,8 @@ class SessyPlusDriver(SessyLocalDriver):
                 index = index_by_phase[phase]
                 watts[index] = max(-caps[index], min(caps[index], int(round(value))))
         else:
+            if self._selector is not None and applied:
+                caps = self._selected_caps(applied, caps)
             watts = _capped_split(applied, caps)
         entries, echo = [], {}
         for index in range(_INVERTER_COUNT):
@@ -537,6 +597,18 @@ class SessyPlusDriver(SessyLocalDriver):
             entries.append({"inverter_index": index, "setpoint": setpoint})
             echo[f"plus_inverter{index + 1}_setpoint"] = setpoint
         return {"distributed": entries}, echo
+
+    def _selected_caps(self, applied: int, caps: dict[int, int]) -> dict[int, int]:
+        """``caps`` of the selected inverters for a command without a split.
+
+        Limits from a recent protection cycle still count, so the command does
+        not land on a phase without room.
+        """
+        limits: dict[int, float] = {}
+        if self._phase_limits and time.monotonic() - self._phase_limits[0] <= _PHASE_LIMITS_MAX_AGE_S:
+            limits = {i: self._phase_limits[1][phase] for i, phase in self._inverter_phases.items()}
+        chosen = self._select_inverters(applied, limits)
+        return {index: cap for index, cap in caps.items() if index in chosen}
 
     def _per_phase(self, data: dict, kind: str) -> Optional[dict[str, float]]:
         """Per-inverter values from ``data`` by phase, in Omnibattery sign."""
@@ -605,7 +677,7 @@ class SessyPlusDriver(SessyLocalDriver):
                              read_back: bool = True,
                              phase_split: Optional[dict[str, float]] = None) -> SetpointResult:
         distributed = self._distributed_body(phase_split) if phase_split and net_power_w else None
-        if self._continuous_w and net_power_w:
+        if (self._continuous_w or self._selector) and net_power_w:
             distributed = self._capped_body(net_power_w, phase_split)
         if distributed is None:
             result = await super().apply_setpoint(net_power_w, mode_hint=mode_hint, read_back=False)
