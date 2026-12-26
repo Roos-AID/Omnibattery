@@ -80,8 +80,9 @@ CONF_PEAK_MINUTES = "sessy_plus_peak_minutes"
 PEAK_MINUTES_DEFAULT = 10
 PEAK_MINUTES_MAX = 60
 
-# Use one or two inverters for a small command: each running inverter has a
-# fixed loss of about 50 W.
+# Use one or two inverters for a small command, which converts more efficiently
+# than three at low load (measurement in ``sessy_plus``). Off by default: it
+# changes which phases carry the power, so the user opts in.
 CONF_FEWEST_INVERTERS = "sessy_plus_fewest_inverters"
 
 
@@ -108,7 +109,7 @@ def peak_minutes(value: Any) -> int:
 
 
 class _SessyPlusSetup(_SessySetup):
-    """Sessy forms plus the inverter phases power budget and inverter count."""
+    """Sessy forms plus the inverter phases, power budget and inverter count."""
 
     def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
         fields = super().limits_schema(battery_data, base_fields, ctx)

@@ -461,7 +461,7 @@ class DriverCapabilities:
     per_phase_setpoint: bool = False
     per_phase_max_power_w: int = 0
     # True if the driver wants a small command on as few phases as possible
-    # because every running inverter has a fixed loss. Three-phase protection
+    # because fewer running inverters are more efficient. Three-phase protection
     # then asks ``preferred_phases`` before it splits the command.
     phase_consolidation: bool = False
 

@@ -163,7 +163,8 @@ PHASE_VALUES = (PHASE_L1, PHASE_L2, PHASE_L3)
 # layout. Runtime leaves it outside the phase-protection envelope.
 PHASE_UNASSIGNED = "unassigned"
 # A three-phase battery (one inverter per phase, e.g. three 2.5 kW units) that
-# spreads its power evenly over L1, L2 and L3: each phase carries one third.
+# feeds L1, L2 and L3. Each phase is assumed to carry one third, unless the driver
+# takes a setpoint per phase: then the protection decides the share of each phase.
 PHASE_ALL = "l123"
 PHASE_ASSIGNMENT_VALUES = (PHASE_UNASSIGNED, *PHASE_VALUES, PHASE_ALL)
 PHASE_CONFIG = {

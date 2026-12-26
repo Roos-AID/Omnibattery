@@ -39,15 +39,21 @@ Power budget: with a continuous limit per inverter set (the Plus is rated
 most the configured peak minutes. The driver counts that time from the
 ``actual_setpoint_power`` of every status read; once the budget is spent the
 inverter is held at the continuous limit until it has spent as long clearly
-below it (running at the limit keeps it held). Every non-zero command is then sent ``distributed`` so each inverter
-gets its own cap, and ``dynamic_*_limit_w`` report the live total so the
-allocation follows.
+below it (running at the limit keeps it held). Every non-zero command is then
+sent ``distributed`` so each inverter gets its own cap, and
+``dynamic_*_limit_w`` report the live total so the allocation follows. Known
+limits: shared code sees that total, not the cap per inverter, so with only some
+inverters held a command can deliver less than the total allows; and the cap is
+applied when a command is written, so a skipped write (same total and split as
+the battery already applies) leaves the inverter where it was.
 
-Fewest inverters (option): each running inverter loses about 50 W whatever it
-delivers (740 W discharge measured 82 % with three inverters, 92 % with one), so
-a small command goes to one or two inverters, always sent ``distributed``. With
-three-phase protection on, the phases with room are preferred; see
-``inverter_selection``.
+Fewest inverters (option): a small command goes to one or two inverters, always
+sent ``distributed``, because the conversion loss while delivering is lower with
+fewer inverters running. Measured on firmware 998.1120.4 at about 740 W
+discharge: 163 W lost with three inverters, 119 W with two, 61 W with one.
+Charging was not measured. This is separate from standby: at setpoint 0 that
+firmware already draws almost nothing. With three-phase protection on, the
+phases with room are preferred; see ``inverter_selection``.
 """
 
 from __future__ import annotations
@@ -88,16 +94,22 @@ _SYSTEM_INFO_PATH = "/api/v1/system/info"
 _SERIAL_PREFIX = "S"
 _INVERTER_COUNT = 3
 _INVERTER_MAX_POWER_W = 2500
-_INVERTER_RATED_POWER_W = 2000  # continuous rating per inverter
+# Continuous rating per inverter. The inverter count is based on this and not on
+# the 2,500 W peak, so choosing fewer inverters does not eat into the peak budget.
+_INVERTER_RATED_POWER_W = 2000
 # How long the phase limits of the last protection cycle stay valid for a
-# command that arrives without a split.
+# command that arrives without a split. Long enough to bridge a few cycles, short
+# enough that an old house load does not decide the phase.
 _PHASE_LIMITS_MAX_AGE_S = 120.0
 _MAX_CHARGE_POWER_W = _INVERTER_COUNT * _INVERTER_MAX_POWER_W
 _MAX_DISCHARGE_POWER_W = _INVERTER_COUNT * _INVERTER_MAX_POWER_W
 
-# Longest gap between two status reads counted for the power budget.
+# Longest gap between two status reads counted for the power budget. After a
+# longer outage it is unknown what the inverter did, so only this much counts.
 _BUDGET_MAX_STEP_S = 120.0
-# Below the continuous limit by at least this much counts as recovery.
+# Below the continuous limit by at least this much counts as recovery. Without
+# the margin an inverter held at the limit would earn its peak back under the
+# same load and swing between peak and continuous power.
 _BUDGET_RECOVERY_MARGIN_W = 100
 
 # operating_state flag -> Omnibattery key
@@ -478,6 +490,8 @@ class SessyPlusDriver(SessyLocalDriver):
 
     def set_fewest_inverters(self, enabled: bool) -> None:
         """Carry a small command on one or two inverters instead of all three."""
+        # A continuous limit below the rating also lowers the switching points, so
+        # call this after ``set_power_budget``.
         rated = min(_INVERTER_RATED_POWER_W, self._continuous_w or _INVERTER_RATED_POWER_W)
         self._selector = InverterSelector(rated) if enabled else None
         self._capabilities = dataclasses.replace(self._capabilities, phase_consolidation=bool(enabled))
@@ -485,7 +499,11 @@ class SessyPlusDriver(SessyLocalDriver):
             _LOGGER.info("Sessy Plus at %s: using as few inverters as possible", self._base_url)
 
     def _track_usage(self, status: dict, now: Optional[float] = None) -> None:
-        """Tell the selector what each inverter has been delivering."""
+        """Tell the selector what each inverter has been delivering.
+
+        Uses the applied setpoint, like the power budget: it does not ripple the
+        way the measured power does, and it is exactly 0 for an idle inverter.
+        """
         if self._selector is None:
             return
         now = time.monotonic() if now is None else now
@@ -511,6 +529,7 @@ class SessyPlusDriver(SessyLocalDriver):
     def preferred_phases(self, power_w: float, limits: dict[str, float]) -> Optional[tuple[str, ...]]:
         if self._selector is None or set(limits) != set(self._inverter_phases.values()):
             return None
+        # Kept for a command that arrives without a split (see _selected_caps).
         self._phase_limits = (time.monotonic(), dict(limits))
         chosen = self._select_inverters(
             power_w, {i: limits[phase] for i, phase in self._inverter_phases.items()})
@@ -601,8 +620,11 @@ class SessyPlusDriver(SessyLocalDriver):
     def _selected_caps(self, applied: int, caps: dict[int, int]) -> dict[int, int]:
         """``caps`` of the selected inverters for a command without a split.
 
-        Limits from a recent protection cycle still count, so the command does
-        not land on a phase without room.
+        Limits from a recent protection cycle still count, so the choice avoids a
+        phase without room. They only steer the choice: the power is then split
+        up to the inverter caps, not up to these limits, and they do not record
+        whether they were for charging or discharging. A command without a split
+        is the exception with protection on, and the next cycle splits it again.
         """
         limits: dict[int, float] = {}
         if self._phase_limits and time.monotonic() - self._phase_limits[0] <= _PHASE_LIMITS_MAX_AGE_S:
@@ -677,6 +699,8 @@ class SessyPlusDriver(SessyLocalDriver):
                              read_back: bool = True,
                              phase_split: Optional[dict[str, float]] = None) -> SetpointResult:
         distributed = self._distributed_body(phase_split) if phase_split and net_power_w else None
+        # Either option decides per inverter, so the plain total (which lets the
+        # firmware choose the inverters) is only used when both are off.
         if (self._continuous_w or self._selector) and net_power_w:
             distributed = self._capped_body(net_power_w, phase_split)
         if distributed is None:

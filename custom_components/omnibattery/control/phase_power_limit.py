@@ -59,7 +59,8 @@ PHASE_LIMIT_KEYS = {
     PHASE_L3: CONF_PHASE_3_FUSE_SIZE,
 }
 PHASE_LABELS = {PHASE_L1: "L1", PHASE_L2: "L2", PHASE_L3: "L3", PHASE_ALL: "L1+L2+L3"}
-# Share of a three-phase battery's power that each phase carries.
+# Share of a three-phase battery's power that each phase carries when there is no
+# split per phase (no per-phase setpoint, or none made this cycle).
 THREE_PHASE_SHARE = 1.0 / len(PHASE_VALUES)
 ROUNDING_W = 5
 
@@ -318,7 +319,9 @@ class PhasePowerLimiter:
         """Part of ``power`` that ``phase`` carries for this battery.
 
         A battery split per phase this cycle carries its split (scaled to
-        ``power``); any other battery its fixed share.
+        ``power``); any other battery its fixed share. A battery commanded in an
+        earlier cycle but not split in this one therefore counts as a third per
+        phase, even when its power sits on one phase.
         """
         split = self._phase_splits.get(coordinator)
         if split is not None:
@@ -416,6 +419,8 @@ class PhasePowerLimiter:
         capabilities = getattr(driver, "capabilities", None)
         if getattr(capabilities, "phase_consolidation", False) is not True or power <= 0:
             return limits
+        # The driver chooses, because only it knows which inverters run and how
+        # long; the protection keeps the last word on the limits.
         preferred = driver.preferred_phases(power, dict(limits))
         if not preferred:
             return limits
@@ -895,7 +900,8 @@ class PhasePowerLimiter:
             }
             if any(self._per_phase_cap(c) is not None for c in three_phase_request):
                 # One battery after the other: each fills the room the ones
-                # before it left on every phase.
+                # before it left on every phase. Single-phase batteries are
+                # already in ``used``: they have only one phase to go to.
                 group_alloc = {}
                 for coordinator, power in three_phase_request.items():
                     room = self._battery_three_phase_room(coordinator, used, is_charging)

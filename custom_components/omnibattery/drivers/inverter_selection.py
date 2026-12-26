@@ -1,7 +1,7 @@
 """Choice of the fewest inverters for a battery with several of them.
 
-Every running inverter has a fixed loss, so a small command is delivered more
-efficiently by one inverter than by all of them. Pure logic without I/O or Home
+A small command is converted more efficiently by one inverter near its working
+range than by several that each carry a little of it. Pure logic without I/O or Home
 Assistant, used by a driver that takes a setpoint per inverter.
 """
 
@@ -11,11 +11,17 @@ import math
 from typing import Hashable, Mapping, Optional
 
 # Add an inverter above this fraction of the rated power per inverter, drop one
-# below the lower fraction. The gap and the hold keep it from toggling.
+# below the lower fraction. 80 % leaves headroom for a load step before the next
+# inverter joins (1,600 W and 3,200 W with 2,000 W inverters); 65 % puts the way
+# back at 1,300 W and 2,600 W. The gap and the hold keep a load that hovers
+# around a switching point from toggling an inverter.
 _ADD_FRACTION = 0.80
 _DROP_FRACTION = 0.65
+# Also the idle time after which the choice starts afresh, so the inverters take
+# turns between sessions and not during one.
 _HOLD_S = 120.0
-# Limits closer together than this count as equally roomy.
+# Limits closer together than this count as equally roomy: phase room changes with
+# every meter reading, and a few watts must not outweigh the usage ranking.
 _LIMIT_STEP_W = 100
 
 
@@ -63,6 +69,8 @@ class InverterSelector:
         self._last_running = now
 
         active = tuple(key for key in self._active if key in limits)
+        # Up is immediate (the power is needed now); down waits for the hold.
+        # The hold is checked on a call, so a drop needs a command after it ends.
         wanted = self._count(power_w, _ADD_FRACTION, len(limits))
         if len(active) > wanted:
             lower = self._count(power_w, _DROP_FRACTION, len(limits))
@@ -78,6 +86,8 @@ class InverterSelector:
         else:
             self._low_since = None
 
+        # Room above the rating does not count: 2,000 W and 2,500 W of room are
+        # equally good, so usage decides between them.
         ranked = sorted(limits, key=lambda key: (
             -math.floor(min(limits[key], self.rated_w) / _LIMIT_STEP_W),
             self._usage.get(key, 0.0),
@@ -85,6 +95,8 @@ class InverterSelector:
         kept = [key for key in ranked if key in active]
         others = [key for key in ranked if key not in active]
         chosen = tuple(limits)
+        # Per count, first try to keep what runs, then the roomiest set; only
+        # when neither can carry the command does another inverter join.
         for count in range(wanted, len(limits) + 1):
             for order in (kept + others, ranked):
                 pick = order[:count]
