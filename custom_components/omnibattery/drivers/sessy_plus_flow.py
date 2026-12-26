@@ -67,22 +67,6 @@ def inverter_phase_order(value: Any) -> tuple[str, str, str] | None:
     return None
 
 
-# Standby draw per inverter (W) that Omnibattery leaves out of the reported
-# power while the inverter is idle. An idle inverter reports about 25 W that an
-# external meter does not see. 0 = no compensation.
-CONF_STANDBY_COMPENSATION_W = "sessy_plus_standby_compensation_w"
-STANDBY_COMPENSATION_MAX_W = 100
-
-
-def standby_compensation_w(value: Any) -> int:
-    """Stored standby compensation per inverter in W, clamped; 0 when unset."""
-    try:
-        watts = int(round(float(value)))
-    except (TypeError, ValueError):
-        return 0
-    return max(0, min(STANDBY_COMPENSATION_MAX_W, watts))
-
-
 # Power budget per inverter. The Plus is rated 2 kW per phase continuous and
 # 2.5 kW per inverter for a short while. With a continuous limit set, an
 # inverter may run above it for at most ``peak minutes`` and then stays at the
@@ -119,7 +103,7 @@ def peak_minutes(value: Any) -> int:
 
 
 class _SessyPlusSetup(_SessySetup):
-    """Sessy forms plus the inverter phases, standby compensation and power budget."""
+    """Sessy forms plus the inverter phases and power budget."""
 
     def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
         fields = super().limits_schema(battery_data, base_fields, ctx)
@@ -133,17 +117,6 @@ class _SessyPlusSetup(_SessySetup):
                 options=[INVERTER_PHASES_AUTO, *INVERTER_PHASE_ORDERS],
                 translation_key=CONF_INVERTER_PHASES,
                 mode=SelectSelectorMode.DROPDOWN,
-            )
-        )
-        standby = 0
-        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
-            standby = standby_compensation_w(
-                (ctx.battery | battery_data).get(CONF_STANDBY_COMPENSATION_W)
-            )
-        fields[vol.Required(CONF_STANDBY_COMPENSATION_W, default=standby)] = NumberSelector(
-            NumberSelectorConfig(
-                min=0, max=STANDBY_COMPENSATION_MAX_W, step=1,
-                unit_of_measurement="W", mode=NumberSelectorMode.BOX,
             )
         )
         continuous, peak = 0, PEAK_MINUTES_DEFAULT
@@ -173,11 +146,10 @@ class _SessyPlusSetup(_SessySetup):
         merged[CONF_INVERTER_PHASES] = (
             value if value in INVERTER_PHASE_ORDERS else INVERTER_PHASES_AUTO
         )
-        merged[CONF_STANDBY_COMPENSATION_W] = standby_compensation_w(
-            user_input.get(CONF_STANDBY_COMPENSATION_W, 0)
-        )
-        # Withdrawn option (excluded inverter): drop it from saved batteries.
+        # Withdrawn options (excluded inverter, standby compensation): drop
+        # them from saved batteries.
         merged.pop("sessy_plus_excluded_inverter", None)
+        merged.pop("sessy_plus_standby_compensation_w", None)
         merged[CONF_CONTINUOUS_POWER_W] = continuous_power_w(user_input.get(CONF_CONTINUOUS_POWER_W, 0))
         merged[CONF_PEAK_MINUTES] = peak_minutes(user_input.get(CONF_PEAK_MINUTES))
 

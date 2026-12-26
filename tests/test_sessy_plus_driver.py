@@ -498,72 +498,6 @@ async def test_limits_step_offers_the_inverter_phase_order():
     assert "l3_l2_l1" in selector.config["options"]
 
 
-def _idle_status(*powers):
-    status = _with_setpoints(0, 0, 0)
-    status["sessy"]["total_power"] = sum(powers)
-    for inverter, power in zip(status["sessy"]["inverters"], powers):
-        inverter["power"] = power
-    return status
-
-
-def test_standby_compensation_removes_idle_draw_per_inverter():
-    # Idle Plus as read on a real install: each inverter reports ~25 W of draw
-    # while the external meter on its phase sees next to nothing.
-    status = _idle_status(-26, -25, -24)
-    assert parse_power_status(status)["battery_power"] == 75  # unchanged without compensation
-
-    parsed = parse_power_status(status, 25)
-    assert parsed["plus_inverter1_power"] == -1
-    assert parsed["plus_inverter2_power"] == 0
-    assert parsed["plus_inverter3_power"] == 0  # never past 0 W
-    assert parsed["battery_power"] == 1
-
-
-def test_standby_compensation_leaves_active_inverters_alone():
-    status = copy.deepcopy(V2_STATUS)  # charging 1,000 W per inverter
-    assert parse_power_status(status, 25) == parse_power_status(status)
-
-    mixed = _idle_status(-1003, -25, -24)
-    mixed["sessy"]["inverters"][0]["actual_setpoint_power"] = -1000
-    parsed = parse_power_status(mixed, 25)
-    assert parsed["plus_inverter1_power"] == -1003
-    assert parsed["battery_power"] == 1003
-
-    # An idle inverter that reports a small discharge is not touched either.
-    assert parse_power_status(_idle_status(10, -25, -25), 25)["plus_inverter1_power"] == 10
-
-
-@pytest.mark.asyncio
-async def test_driver_applies_standby_compensation_to_telemetry_and_phases():
-    session = _session((200, _idle_status(-26, -25, -24)))
-    driver = SessyPlusDriver("plus.local", session=session)
-    driver.set_standby_compensation(25)
-    data = await driver.read_telemetry(["battery_power", "plus_inverter1_power"])
-    assert data["battery_power"] == 1
-    assert data["plus_inverter1_power"] == -1
-
-
-def test_standby_compensation_option_is_read_from_the_battery_config():
-    context = SimpleNamespace(max_charge_power_w=7500, max_discharge_power_w=7500)
-    config = {"host": "plus.local", "port": 80, "sessy_plus_standby_compensation_w": 25}
-    assert SessyPlusDriver.from_config(config, context)._standby_w == 25
-    assert SessyPlusDriver.from_config({"host": "plus.local", "port": 80}, context)._standby_w == 0
-    assert SessyPlusDriver.from_config({**config, "sessy_plus_standby_compensation_w": "x"}, context)._standby_w == 0
-
-
-@pytest.mark.asyncio
-async def test_limits_step_offers_the_standby_compensation():
-    flow = MarstekVenusConfigFlow()
-    flow.config_data = {"num_batteries": 1}
-    flow._current_battery_data = {"brand": "sessy_plus"}
-
-    form = await flow.async_step_battery_limits()
-    fields = {marker.schema: (marker, selector) for marker, selector in form["data_schema"].schema.items()}
-    marker, selector = fields["sessy_plus_standby_compensation_w"]
-    assert marker.default() == 0
-    assert selector.config["max"] == 100
-
-
 def _budget_driver(session, continuous=2000, minutes=10):
     driver = SessyPlusDriver("plus.local", session=session)
     driver.set_power_budget(continuous, minutes)
@@ -660,11 +594,12 @@ async def test_limits_step_offers_the_power_budget():
 
 
 @pytest.mark.asyncio
-async def test_withdrawn_excluded_inverter_option_is_dropped_on_save(monkeypatch):
+async def test_withdrawn_options_are_dropped_on_save(monkeypatch):
     from custom_components.omnibattery.drivers.sessy_plus_flow import SESSY_PLUS_SETUP
     from custom_components.omnibattery.drivers.setup import FlowKind
-    merged = {"sessy_plus_excluded_inverter": "2"}
+    merged = {"sessy_plus_excluded_inverter": "2", "sessy_plus_standby_compensation_w": 25}
     ctx = SimpleNamespace(kind=FlowKind.OPTIONS, battery={})
     monkeypatch.setattr(type(SESSY_PLUS_SETUP).__mro__[1], "finalize_limits", lambda *a, **k: None)
     SESSY_PLUS_SETUP.finalize_limits(merged, {}, {}, ctx)
     assert "sessy_plus_excluded_inverter" not in merged
+    assert "sessy_plus_standby_compensation_w" not in merged
