@@ -1080,3 +1080,17 @@ def test_consolidation_never_lowers_what_the_protection_allows():
     limiter.begin_cycle()
     assert limiter.limit_allocation({plus: 6000}, True, [plus]) == {plus: 3105}
     assert set(plus.phase_split_w.values()) == {1035}
+
+
+def test_phase_split_gives_a_held_phase_its_lower_live_limit():
+    now = datetime.now(timezone.utc)
+    plus = _per_phase_battery()
+    plus.driver.phase_limits_w = lambda: {PHASE_L1: 2000, PHASE_L2: 2500, PHASE_L3: 2500}
+    limiter = _limiter(_healthy_states(now), [plus])
+
+    # The two free phases take what the held phase cannot: 7000 W is delivered.
+    assert limiter.limit_allocation({plus: 7000}, False, [plus]) == {plus: 7000}
+    assert plus.phase_split_w == {PHASE_L1: -2000, PHASE_L2: -2500, PHASE_L3: -2500}
+    # Without a limit on the phases the inverters are still the ceiling.
+    limiter.begin_cycle()
+    assert limiter.limit_allocation({plus: 7500}, False, [plus]) == {plus: 7000}

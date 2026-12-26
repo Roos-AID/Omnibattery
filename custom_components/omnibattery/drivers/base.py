@@ -1342,6 +1342,24 @@ class BatteryDriver(ABC):
         """
         return None
 
+    def phase_limits_w(self) -> Optional[dict[str, float]]:
+        """Most each phase ("l1".."l3") may carry right now (unsigned), or None.
+
+        For a driver with ``per_phase_setpoint`` whose ceiling changes per phase
+        at runtime. Three-phase protection takes the lower of this and
+        ``per_phase_max_power_w``, so power a limited phase cannot take goes to
+        the others.
+        """
+        return None
+
+    def setpoint_exceeds_limits(self, data: dict) -> bool:
+        """True if the setpoint the battery applies is above what is allowed now.
+
+        A limit can drop while the command stays the same. The controller then
+        writes the unchanged command again, so the driver can apply the limit.
+        """
+        return False
+
     def preferred_phases(
         self, power_w: float, limits: dict[str, float]
     ) -> Optional[tuple[str, ...]]:

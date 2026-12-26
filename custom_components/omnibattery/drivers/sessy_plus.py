@@ -41,11 +41,11 @@ most the configured peak minutes. The driver counts that time from the
 inverter is held at the continuous limit until it has spent as long clearly
 below it (running at the limit keeps it held). Every non-zero command is then
 sent ``distributed`` so each inverter gets its own cap, and
-``dynamic_*_limit_w`` report the live total so the allocation follows. Known
-limits: shared code sees that total, not the cap per inverter, so with only some
-inverters held a command can deliver less than the total allows; and the cap is
-applied when a command is written, so a skipped write (same total and split as
-the battery already applies) leaves the inverter where it was.
+``dynamic_*_limit_w`` report the live total so the allocation follows.
+``phase_limits_w`` reports the cap per phase, so with only some inverters held
+the phase split moves the rest to the others. ``setpoint_exceeds_limits`` makes
+the controller repeat an unchanged command once an inverter becomes held;
+without it the skipped write would leave that inverter at its peak power.
 
 Fewest inverters (option): a small command goes to one or two inverters, always
 sent ``distributed``, because the conversion loss while delivering is lower with
@@ -579,6 +579,22 @@ class SessyPlusDriver(SessyLocalDriver):
             held = self._continuous_w and (self._held[index] or not self._peak_s)
             caps[index] = self._continuous_w if held else _INVERTER_MAX_POWER_W
         return caps
+
+    def phase_limits_w(self) -> Optional[dict[str, float]]:
+        if not self._continuous_w:
+            return None
+        caps = self._inverter_caps()
+        return {phase: float(caps[index]) for index, phase in self._inverter_phases.items()}
+
+    def setpoint_exceeds_limits(self, data: dict) -> bool:
+        if not self._continuous_w:
+            return False
+        for index, cap in self._inverter_caps().items():
+            setpoint = _number(data.get(f"plus_inverter{index + 1}_setpoint"))
+            # Same rounding margin as the budget count.
+            if setpoint is not None and abs(setpoint) > cap + _INVERTER_COUNT:
+                return True
+        return False
 
     def _live_limit_w(self) -> Optional[int]:
         return sum(self._inverter_caps().values()) if self._continuous_w else None

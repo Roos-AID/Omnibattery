@@ -655,3 +655,24 @@ async def test_limits_step_offers_fewest_inverters_off_by_default():
     form = await flow.async_step_battery_limits()
     defaults = {m.schema: m.default() for m in form["data_schema"].schema if m.schema == "sessy_plus_fewest_inverters"}
     assert defaults == {"sessy_plus_fewest_inverters": False}
+
+
+def test_power_budget_reports_the_live_limit_per_phase():
+    driver = SessyPlusDriver("plus.local", session=MagicMock(closed=False))
+    assert driver.phase_limits_w() is None
+    driver = _budget_driver(MagicMock(closed=False))
+    driver.set_inverter_phase_order(("l3", "l2", "l1"))
+    driver._held[0] = True
+    assert driver.phase_limits_w() == {"l3": 2000, "l2": 2500, "l1": 2500}
+
+
+@pytest.mark.asyncio
+async def test_spent_budget_asks_for_a_rewrite_until_the_cap_is_applied():
+    driver = _budget_driver(_session())
+    split = {"l1": -2500, "l2": -250, "l3": -250}
+    applied = (await driver.apply_setpoint(-3000, read_back=False, phase_split=split)).applied
+    assert driver.setpoint_exceeds_limits(applied) is False
+    driver._held[0] = True
+    assert driver.setpoint_exceeds_limits(applied) is True
+    applied = (await driver.apply_setpoint(-3000, read_back=False, phase_split=split)).applied
+    assert driver.setpoint_exceeds_limits(applied) is False

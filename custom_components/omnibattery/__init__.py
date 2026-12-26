@@ -8151,6 +8151,7 @@ class ChargeDischargeController:
             and current_net is not None
             and current_net == net_power
             and not ChargeDischargeController._phase_split_changed(coordinator)
+            and not ChargeDischargeController._setpoint_exceeds_limits(coordinator, data)
         ):
             skip_write = True
             if net_power == 0:
@@ -8760,6 +8761,16 @@ class ChargeDischargeController:
                     self._active_discharge_batteries.remove(coordinator)
                 stopped = True
         return stopped
+
+    @staticmethod
+    def _setpoint_exceeds_limits(coordinator, data) -> bool:
+        """Whether the battery applies more than its driver allows now.
+
+        The same command must then be written again: a limit that dropped (for
+        example a spent peak budget) only takes effect on a write.
+        """
+        check = getattr(coordinator.driver, "setpoint_exceeds_limits", None)
+        return callable(check) and check(data) is True
 
     @staticmethod
     def _phase_split_changed(coordinator) -> bool:

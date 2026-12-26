@@ -315,6 +315,17 @@ class PhasePowerLimiter:
             cap = 0.0
         return cap if cap > 0 else math.inf
 
+    def _phase_caps(self, coordinator: Any, cap: float) -> dict[str, float]:
+        """``cap`` per phase, lowered to what the driver allows per phase now."""
+        caps = {phase: cap for phase in PHASE_VALUES}
+        getter = getattr(getattr(coordinator, "driver", None), "phase_limits_w", None)
+        live = getter() if callable(getter) else None
+        if isinstance(live, dict):
+            for phase in PHASE_VALUES:
+                if phase in live:
+                    caps[phase] = min(cap, max(0.0, float(live[phase])))
+        return caps
+
     def _phase_power(self, coordinator: Any, power: float, phase: str) -> float:
         """Part of ``power`` that ``phase`` carries for this battery.
 
@@ -374,11 +385,12 @@ class PhasePowerLimiter:
         rooms = self._phase_rooms(
             used_per_phase, is_charging, skip_degraded=skip_degraded
         )
-        if cap == math.inf and all(room is None for room in rooms.values()):
-            return None
-        return sum(
-            min(cap, math.inf if room is None else room) for room in rooms.values()
+        caps = self._phase_caps(coordinator, cap)
+        room_w = sum(
+            min(caps[phase], math.inf if room is None else room)
+            for phase, room in rooms.items()
         )
+        return None if room_w == math.inf else room_w
 
     @staticmethod
     def _water_fill(total: float, limits: dict[str, float]) -> dict[str, float]:
@@ -453,8 +465,9 @@ class PhasePowerLimiter:
         rooms = self._phase_rooms(
             used_per_phase, is_charging, skip_degraded=skip_degraded
         )
+        caps = self._phase_caps(coordinator, cap)
         limits = {
-            phase: min(cap, math.inf if room is None else room)
+            phase: min(caps[phase], math.inf if room is None else room)
             for phase, room in rooms.items()
         }
         limits = self._consolidated_limits(coordinator, power, limits)
