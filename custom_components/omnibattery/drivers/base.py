@@ -451,6 +451,16 @@ class DriverCapabilities:
     # AC_PORT_POWER_KEY with independent PV, ``ac_power`` without (#1010).
     ac_port_metered: bool = False
 
+    # True if the battery feeds all three phases and takes a separate setpoint
+    # per phase. Three-phase current protection then splits the battery's
+    # command over L1, L2 and L3 by each phase's room, instead of assuming an
+    # equal third per phase and capping the total at three times the tightest
+    # phase. The split reaches ``apply_setpoint`` as ``phase_split``, which only
+    # drivers with this capability receive. ``per_phase_max_power_w`` is the most
+    # one phase can carry (0 = no separate per-phase ceiling).
+    per_phase_setpoint: bool = False
+    per_phase_max_power_w: int = 0
+
     # Approximate physical response time (seconds) after issuing a setpoint. The
     # zero-cross guard uses it to avoid commanding the opposite direction while
     # the previous command is still taking effect. Readback freshness is declared
@@ -1317,6 +1327,23 @@ class BatteryDriver(ABC):
         whose telemetry carries one overrides this and converts its sign; it
         raises ``TypeError``/``ValueError`` on a value that is not a number, like
         the other sources.
+        """
+        return None
+
+    def phase_setpoints_w(self, data: dict) -> Optional[dict[str, float]]:
+        """Setpoint applied per phase ("l1".."l3", +charge/-discharge), or None.
+
+        A driver with ``per_phase_setpoint`` reports this so an unchanged total
+        with a changed per-phase split is still written.
+        """
+        return None
+
+    def phase_powers_w(self, data: dict) -> Optional[dict[str, float]]:
+        """Measured AC power per phase ("l1".."l3", +charge/-discharge), or None.
+
+        Only a three-phase battery that measures each phase separately reports
+        this. Three-phase current protection then subtracts the real per-phase
+        battery current instead of an equal third of the total.
         """
         return None
 
