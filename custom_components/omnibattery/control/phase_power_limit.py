@@ -225,6 +225,10 @@ class PhasePowerLimiter:
         # Per-phase split of a battery that takes a setpoint per phase, as
         # (is_charging, {phase: W}) for this cycle's allocation.
         self._phase_splits: dict[Any, tuple[bool, dict[str, float]]] = {}
+        # The last split per battery, for diagnostics only. A cycle without a new
+        # meter value keeps the command and makes no split, which must not read
+        # as 0 W per phase.
+        self._reported_splits: dict[Any, tuple[bool, dict[str, float]]] = {}
         self._limited_batteries: dict[Any, dict[str, Any]] = {}
         self._last_log_signature: dict[str, tuple[Any, ...]] = {}
         self._manual_warning_created = False
@@ -473,6 +477,7 @@ class PhasePowerLimiter:
         limits = self._consolidated_limits(coordinator, power, limits)
         split = self._whole_watts(self._water_fill(power, limits))
         self._phase_splits[coordinator] = (is_charging, split)
+        self._reported_splits[coordinator] = (is_charging, split)
         sign = 1 if is_charging else -1
         coordinator.phase_split_w = (
             {phase: sign * value for phase, value in split.items()}
@@ -1082,6 +1087,16 @@ class PhasePowerLimiter:
             self._log_state_change(snapshot)
         return allocation
 
+    def _current_splits(self) -> dict[Any, tuple[bool, dict[str, float]]]:
+        """This cycle's splits, or the last one while its command still runs."""
+        splits = {
+            coordinator: split
+            for coordinator, split in self._reported_splits.items()
+            if self._commanded_direction_power(coordinator, split[0]) > 0
+        }
+        splits.update(self._phase_splits)
+        return splits
+
     def _commanded_direction_power(self, coordinator: Any, is_charging: bool) -> float:
         key = "commanded_charge_power" if is_charging else "commanded_discharge_power"
         try:
@@ -1340,7 +1355,7 @@ class PhasePowerLimiter:
                     "direction": "charging" if split[0] else "discharging",
                     **{phase: round(value) for phase, value in split[1].items()},
                 }
-                for coordinator, split in self._phase_splits.items()
+                for coordinator, split in self._current_splits().items()
             },
             "degraded_phases": degraded_phases,
             "sensors": {

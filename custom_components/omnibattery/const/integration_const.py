@@ -517,6 +517,10 @@ IDLE_RUNAWAY_POWER_W = 100
 # Per-phase setpoint difference (W) below which a changed split is not rewritten.
 PHASE_SPLIT_TOLERANCE_W = 10
 
+# Added to the slowest battery's actuator latency before the grid meter is trusted
+# again after a grid charge stopped.
+GRID_CHARGE_STOP_MARGIN_S = 1.0
+
 # A battery freshly commanded from a move into idle is still ramping down while
 # battery_power telemetry lags (actuator settle ~3-4 s + poll grain ~3 s), so
 # the set-points read standby a cycle or two before the delivered power reaches

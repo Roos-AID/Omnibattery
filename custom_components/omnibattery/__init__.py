@@ -235,6 +235,7 @@ from .const import (
     HIGH_SOC_CHARGE_TAPER_GRACE_S,
     IDLE_RUNAWAY_POWER_W,
     PHASE_SPLIT_TOLERANCE_W,
+    GRID_CHARGE_STOP_MARGIN_S,
     IDLE_RUNAWAY_GRACE_S,
     DISCHARGE_MIN_SOC_REENTRY_MARGIN,
     MIN_CHARGE_HYSTERESIS_PERCENT,
@@ -1112,6 +1113,10 @@ class ChargeDischargeController:
 
         # State tracking for predictive charging
         self.grid_charging_active = False  # True when mode is active
+        # A grid charge commanded the batteries and normal control has not taken
+        # over yet; the second is when it was found stopped.
+        self._grid_charge_ran = False
+        self._grid_charge_stopped_at: Optional[datetime] = None
         self.last_evaluation_soc = None    # SOC at last check
         self.predictive_charging_overridden = config_entry.data.get(CONF_PREDICTIVE_CHARGING_OVERRIDDEN, False)
         self._grid_charging_initialized = False  # Flag for initialization
@@ -8741,6 +8746,40 @@ class ChargeDischargeController:
         self._active_discharge_batteries = []
         self._active_charge_batteries = []
 
+    async def _hold_after_grid_charge(self, sensor_report_time, now=None) -> bool:
+        """Keep the batteries idle until the meter no longer shows a stopped grid charge.
+
+        The first normal cycle starts from the meter reading alone. Right after a
+        grid charge that reading still contains the charge, so it would be taken
+        for house load and discharged for a few seconds. Wait for a report made
+        after the batteries had time to stop. True while waiting.
+        """
+        if not getattr(self, "_grid_charge_ran", False):
+            return False
+        now = now or dt_util.utcnow()
+        if self._grid_charge_stopped_at is None:
+            self._grid_charge_stopped_at = now
+        settle_s = GRID_CHARGE_STOP_MARGIN_S + max(
+            (
+                float(getattr(getattr(c, "capabilities", None), "actuator_latency_s", 0) or 0)
+                for c in self.coordinators
+            ),
+            default=0.0,
+        )
+        # A meter without report times is judged on the clock.
+        reading_at = sensor_report_time if sensor_report_time is not None else now
+        if reading_at < self._grid_charge_stopped_at + timedelta(seconds=settle_s):
+            await ChargeDischargeController._stop_all_batteries_for_block(
+                self, "grid charge aftermath"
+            )
+            return True
+        self._grid_charge_ran = False
+        self._grid_charge_stopped_at = None
+        # Start clean on this reading: the filter still averages the charge in.
+        self._grid_filter_ema = None
+        self.first_execution = True
+        return False
+
     async def _stop_blocked_active_batteries(self) -> bool:
         """Stop batteries that were active before a per-battery block appeared."""
         stopped = False
@@ -10713,6 +10752,8 @@ class ChargeDischargeController:
             # A charge that waits for an autonomous battery to rest has not
             # started: the command is still normal control's.
             if self.grid_charging_active and not self._grid_charge_waiting:
+                self._grid_charge_ran = True
+                self._grid_charge_stopped_at = None
                 # The hour's balance keeps measuring: what the charge buys is
                 # deliberate, not something to export afterwards (#958).
                 balance = getattr(self, "_hourly_balance_mgr", None)
@@ -10770,6 +10811,11 @@ class ChargeDischargeController:
         # Same cadence, different failure: a configured solar-forecast sensor that
         # stops reading. Cheap state lookup, so no extra throttle.
         self._check_solar_forecast_health()
+
+        if await ChargeDischargeController._hold_after_grid_charge(
+            self, sensor_report_time, now
+        ):
+            return
 
         # Generic safety recalc on a silent sensor must re-evaluate structural state
         # (SOC/limits/blockers) but must NOT integrate the P term: the grid error is

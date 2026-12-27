@@ -1094,3 +1094,20 @@ def test_phase_split_gives_a_held_phase_its_lower_live_limit():
     # Without a limit on the phases the inverters are still the ceiling.
     limiter.begin_cycle()
     assert limiter.limit_allocation({plus: 7500}, False, [plus]) == {plus: 7000}
+
+
+def test_reported_split_survives_a_cycle_that_keeps_the_command():
+    now = datetime.now(timezone.utc)
+    plus = _per_phase_battery()
+    limiter = _limiter(_healthy_states(now), [plus])
+    limiter.limit_allocation({plus: 6000}, True, [plus])
+    plus.commanded_charge_power = 6000
+
+    limiter.begin_cycle()  # no new meter value: no allocation this cycle
+    assert limiter.diagnostics()["three_phase_splits"]["Plus"][PHASE_L1] == 2000
+    # Control itself does not reuse the old split.
+    assert limiter._phase_splits == {}
+    assert plus.phase_split_w is None
+
+    plus.commanded_charge_power = 0
+    assert limiter.diagnostics()["three_phase_splits"] == {}
