@@ -154,7 +154,7 @@
           "brand": "Marque de la batterie"
         },
         "data_description": {
-          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP."
+          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP. Sessy Plus: local HTTP (API V2)."
         }
       },
       "battery_connection": {
@@ -260,6 +260,10 @@
           "charge_hysteresis_percent": "Hystérésis de charge (%)",
           "full_charge_voltage_taper_enabled": "Activer la réduction de charge à 100% par tension",
           "battery_capacity_kwh": "Capacité nominale de la batterie (kWh)",
+          "sessy_plus_inverter_phases": "Sessy Plus : phase des onduleurs 1, 2, 3",
+          "sessy_plus_continuous_power_w": "Sessy Plus : puissance continue par onduleur (W)",
+          "sessy_plus_peak_minutes": "Sessy Plus : minutes de pointe au-dessus de la puissance continue",
+          "sessy_plus_fewest_inverters": "Sessy Plus : utiliser le moins d'onduleurs possible",
           "battery_phase": "Phase physique de la batterie",
           "dc_pv_connected": "Des panneaux solaires sont raccordés directement à cette batterie",
           "track_mac": "Retrouver cette batterie par son adresse MAC si son IP change",
@@ -273,6 +277,10 @@
           "charge_hysteresis_percent": "Toujours active (minimum 2%). Une fois le maximum atteint, la batterie ne se recharge pas tant que le SOC ne descend pas à (SOC max − hystérésis). Ex : SOC max 100% avec 2% = pas de charge avant 98%.",
           "full_charge_voltage_taper_enabled": "Lorsque la cible est 100%, limite la charge à 200 W à partir de 3.48 V de tension maximale de cellule. Les Venus E s'arrêtent à 3.60 V pour mesurer le déséquilibre après 60 secondes ; les Venus A/D avec des packs couplés continuent à 200 W jusqu'à la coupure du BMS.",
           "battery_capacity_kwh": "Capacité utilisable nominale du pack de batteries. Elle sert à calculer l'énergie stockée et l'efficacité à partir du SOC. Mettez 0 pour une détection automatique sur les modèles/packs compatibles. Saisissez une valeur positive pour remplacer la détection ou si les packs sont inconnus. Sessy requiert sa capacité réelle.",
+          "sessy_plus_inverter_phases": "Automatique utilise la phase que le Sessy indique pour chaque onduleur. Choisissez un ordre fixe si elle ne correspond pas aux noms de phase de votre compteur (par exemple L3/L2/L1 si l'onduleur 1 est sur la phase L3 du compteur).",
+          "sessy_plus_continuous_power_w": "Puissance qu'un onduleur peut fournir durablement (le Sessy Plus est spécifié à 2 000 W par phase en continu). Au-delà, jusqu'à 2 500 W, seulement pendant les minutes de pointe ci-dessous ; ensuite l'onduleur reste à cette limite tant que la charge dure, et ne repasse au-dessus qu'après avoir fonctionné aussi longtemps en dessous. 0 = désactivé.",
+          "sessy_plus_peak_minutes": "Durée pendant laquelle chaque onduleur peut fonctionner au-dessus de la puissance continue avant d'être maintenu à cette limite, par exemple pour une courte pointe d'écrêtage. 0 = jamais au-dessus de la puissance continue.",
+          "sessy_plus_fewest_inverters": "À faible puissance, utiliser un ou deux onduleurs au lieu de trois. Cela améliore le rendement à faible puissance : un onduleur jusqu'à environ 1 600 W, deux jusqu'à environ 3 200 W. La phase disposant de la plus grande marge est prioritaire.",
           "battery_phase": "Phase AC physique (L1/L2/L3) à laquelle cette batterie est raccordée, ou Non assignée hors du schéma de phases protégées. Une batterie sans phase est exclue de l'enveloppe triphasée et continue à fonctionner normalement en automatique.",
           "dc_pv_connected": "Venus A/D uniquement. Activez cette option lorsque des panneaux sont raccordés aux entrées MPPT de la batterie. Désactivez-la si ces entrées sont inutilisées afin que la puissance de la batterie reste fondée sur la puissance AC sans ajouter la production MPPT.",
           "track_mac": "L'adresse MAC est l'adresse matérielle permanente de la batterie : contrairement à l'adresse IP ci-dessus, elle ne change jamais. Home Assistant s'en sert pour retrouver la batterie et mettre l'adresse IP à jour tout seul. Derrière un pont Wi-Fi vers Ethernet ou un adaptateur CPL, l'adresse visible est celle de l'adaptateur et couvre tout ce qui est derrière : le suivi ne fonctionne alors que si une seule batterie s'y trouve.",
@@ -707,6 +715,12 @@
         "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
         "data_description": {"name": "Nom descriptif permettant identifier cette batterie", "host": "Adresse IP du dispositif Sessy sur le réseau local", "port": "Port HTTP (80 par défaut)", "username": "Nom d’utilisateur local imprimé sur le dongle Sessy", "password": "Mot de passe local imprimé sur le dongle Sessy"}
       },
+      "reconfigure_battery_sessy_plus": {
+        "title": "Reconfigure battery {battery_num} — Connection (Sessy Plus)",
+        "description": "Update connection details for the Sessy Plus battery {battery_num}. All other settings are preserved.",
+        "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
+        "data_description": {"name": "Descriptive name to identify this battery", "host": "IP address of the Sessy Plus on your local network", "port": "HTTP port (default 80)", "username": "Local username of the Sessy Plus", "password": "Local password of the Sessy Plus"}
+      },
       "reconfigure_battery_indevolt": {
         "title": "Reconfigurer la batterie {battery_num} — Connexion (Indevolt)",
         "description": "Mettez à jour les paramètres de connexion de la batterie Indevolt {battery_num}. Les autres réglages sont conservés.",
@@ -858,6 +872,12 @@
         "description": "Saisissez les informations de connexion et les identifiants locaux imprimés sur le dongle Sessy de la batterie {battery_num}.",
         "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
         "data_description": {"name": "Nom descriptif permettant identifier cette batterie", "host": "Adresse IP du dispositif Sessy sur le réseau local", "port": "Port HTTP (80 par défaut)", "username": "Nom d’utilisateur local imprimé sur le dongle Sessy", "password": "Mot de passe local imprimé sur le dongle Sessy"}
+      },
+      "battery_connection_sessy_plus": {
+        "title": "Configure battery {battery_num} — Connection (Sessy Plus)",
+        "description": "Enter the IP address and the local credentials of the Sessy Plus for battery {battery_num}. Omnibattery uses the local API V2 and checks that the device is a Sessy Plus (serial number starting with S).",
+        "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
+        "data_description": {"name": "Descriptive name to identify this battery", "host": "IP address of the Sessy Plus on your local network", "port": "HTTP port (default 80)", "username": "Local username of the Sessy Plus", "password": "Local password of the Sessy Plus"}
       },
       "battery_connection_indevolt": {
         "title": "Configurer la batterie {battery_num} — Connexion (Indevolt)",
@@ -1115,7 +1135,7 @@
           "brand": "Marque de la batterie"
         },
         "data_description": {
-          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP."
+          "brand": "Marstek Venus: Modbus TCP. Zendure SolarFlow: local HTTP (HEMS must be disabled for Omnibattery control). Anker SOLIX Solarbank Max / Max AC / 4 E5000 Pro: Modbus TCP (enable Modbus TCP under Third-Party Control in the Anker app; only one Modbus client at a time). Sessy: local HTTP. Sessy Plus: local HTTP (API V2)."
         }
       },
       "battery_connection": {
@@ -1215,6 +1235,10 @@
           "charge_hysteresis_percent": "Hystérésis de charge (%)",
           "full_charge_voltage_taper_enabled": "Activer la réduction de charge à 100% par tension",
           "battery_capacity_kwh": "Capacité nominale de la batterie (kWh)",
+          "sessy_plus_inverter_phases": "Sessy Plus : phase des onduleurs 1, 2, 3",
+          "sessy_plus_continuous_power_w": "Sessy Plus : puissance continue par onduleur (W)",
+          "sessy_plus_peak_minutes": "Sessy Plus : minutes de pointe au-dessus de la puissance continue",
+          "sessy_plus_fewest_inverters": "Sessy Plus : utiliser le moins d'onduleurs possible",
           "battery_phase": "Phase physique de la batterie",
           "dc_pv_connected": "Des panneaux solaires sont raccordés directement à cette batterie",
           "track_mac": "Retrouver cette batterie par son adresse MAC si son IP change",
@@ -1228,6 +1252,10 @@
           "charge_hysteresis_percent": "Toujours active (minimum 2%). Une fois le maximum atteint, la batterie ne se recharge pas tant que le SOC ne descend pas à (SOC max − hystérésis). Ex : SOC max 100% avec 2% = pas de charge avant 98%.",
           "full_charge_voltage_taper_enabled": "Lorsque la cible est 100%, limite la charge à 200 W à partir de 3.48 V de tension maximale de cellule. Les Venus E s'arrêtent à 3.60 V pour mesurer le déséquilibre après 60 secondes ; les Venus A/D avec des packs couplés continuent à 200 W jusqu'à la coupure du BMS.",
           "battery_capacity_kwh": "Capacité utilisable nominale du pack de batteries. Elle sert à calculer l'énergie stockée et l'efficacité à partir du SOC. Mettez 0 pour une détection automatique sur les modèles/packs compatibles. Saisissez une valeur positive pour remplacer la détection ou si les packs sont inconnus. Sessy requiert sa capacité réelle.",
+          "sessy_plus_inverter_phases": "Automatique utilise la phase que le Sessy indique pour chaque onduleur. Choisissez un ordre fixe si elle ne correspond pas aux noms de phase de votre compteur (par exemple L3/L2/L1 si l'onduleur 1 est sur la phase L3 du compteur).",
+          "sessy_plus_continuous_power_w": "Puissance qu'un onduleur peut fournir durablement (le Sessy Plus est spécifié à 2 000 W par phase en continu). Au-delà, jusqu'à 2 500 W, seulement pendant les minutes de pointe ci-dessous ; ensuite l'onduleur reste à cette limite tant que la charge dure, et ne repasse au-dessus qu'après avoir fonctionné aussi longtemps en dessous. 0 = désactivé.",
+          "sessy_plus_peak_minutes": "Durée pendant laquelle chaque onduleur peut fonctionner au-dessus de la puissance continue avant d'être maintenu à cette limite, par exemple pour une courte pointe d'écrêtage. 0 = jamais au-dessus de la puissance continue.",
+          "sessy_plus_fewest_inverters": "À faible puissance, utiliser un ou deux onduleurs au lieu de trois. Cela améliore le rendement à faible puissance : un onduleur jusqu'à environ 1 600 W, deux jusqu'à environ 3 200 W. La phase disposant de la plus grande marge est prioritaire.",
           "battery_phase": "Phase AC physique (L1/L2/L3) à laquelle cette batterie est raccordée, ou Non assignée hors du schéma de phases protégées. Une batterie sans phase est exclue de l'enveloppe triphasée et continue à fonctionner normalement en automatique.",
           "dc_pv_connected": "Venus A/D uniquement. Activez cette option lorsque des panneaux sont raccordés aux entrées MPPT de la batterie. Désactivez-la si ces entrées sont inutilisées afin que la puissance de la batterie reste fondée sur la puissance AC sans ajouter la production MPPT.",
           "track_mac": "L'adresse MAC est l'adresse matérielle permanente de la batterie : contrairement à l'adresse IP ci-dessus, elle ne change jamais. Home Assistant s'en sert pour retrouver la batterie et mettre l'adresse IP à jour tout seul. Derrière un pont Wi-Fi vers Ethernet ou un adaptateur CPL, l'adresse visible est celle de l'adaptateur et couvre tout ce qui est derrière : le suivi ne fonctionne alors que si une seule batterie s'y trouve.",
@@ -1628,6 +1656,12 @@
         "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
         "data_description": {"name": "Nom descriptif permettant identifier cette batterie", "host": "Adresse IP du dispositif Sessy sur le réseau local", "port": "Port HTTP (80 par défaut)", "username": "Nom d’utilisateur local imprimé sur le dongle Sessy", "password": "Mot de passe local imprimé sur le dongle Sessy"}
       },
+      "battery_connection_sessy_plus": {
+        "title": "Configure battery {battery_num} — Connection (Sessy Plus)",
+        "description": "Modify the connection details and local credentials for the Sessy Plus battery {battery_num}.",
+        "data": {"name": "Nom", "host": "Adresse IP", "port": "Port HTTP", "username": "Nom d’utilisateur", "password": "Mot de passe"},
+        "data_description": {"name": "Descriptive name to identify this battery", "host": "IP address of the Sessy Plus on your local network", "port": "HTTP port (default 80)", "username": "Local username of the Sessy Plus", "password": "Local password of the Sessy Plus"}
+      },
       "battery_connection_indevolt": {
         "title": "Configurer la batterie {battery_num} — Connexion (Indevolt)",
         "description": "Modifiez les paramètres de connexion de la batterie Indevolt {battery_num}.",
@@ -1790,6 +1824,17 @@
         "conservative": "Prudent : 5s (par défaut, recommandé par Indevolt)"
       }
     },
+    "sessy_plus_inverter_phases": {
+      "options": {
+        "auto": "Automatique (selon le Sessy)",
+        "l1_l2_l3": "L1/L2/L3",
+        "l1_l3_l2": "L1/L3/L2",
+        "l2_l1_l3": "L2/L1/L3",
+        "l2_l3_l1": "L2/L3/L1",
+        "l3_l1_l2": "L3/L1/L2",
+        "l3_l2_l1": "L3/L2/L1"
+      }
+    },
     "hoymiles_model": {
       "options": {
         "auto": "Détection automatique (recommandé)",
@@ -1800,7 +1845,7 @@
       }
     },
     "battery_phase": {
-      "options": {"unassigned": "Non assignée", "l1": "L1", "l2": "L2", "l3": "L3"}
+      "options": {"unassigned": "Non assignée", "l1": "L1", "l2": "L2", "l3": "L3", "l123": "L1 + L2 + L3"}
     },
     "weekday": {
       "options": {
@@ -1979,6 +2024,23 @@
       }
     },
     "sensor": {
+      "plus_inverter1_power": {"name": "Inverter 1 Power"},
+      "plus_inverter1_setpoint": {"name": "Inverter 1 Setpoint"},
+      "inverter_1_charging_energy": {"name": "Inverter 1 Charging Energy"},
+      "inverter_1_discharging_energy": {"name": "Inverter 1 Discharging Energy"},
+      "pv_energy_l1": {"name": "PV Energy L1"},
+      "plus_inverter2_power": {"name": "Inverter 2 Power"},
+      "plus_inverter2_setpoint": {"name": "Inverter 2 Setpoint"},
+      "inverter_2_charging_energy": {"name": "Inverter 2 Charging Energy"},
+      "inverter_2_discharging_energy": {"name": "Inverter 2 Discharging Energy"},
+      "pv_energy_l2": {"name": "PV Energy L2"},
+      "plus_inverter3_power": {"name": "Inverter 3 Power"},
+      "plus_inverter3_setpoint": {"name": "Inverter 3 Setpoint"},
+      "inverter_3_charging_energy": {"name": "Inverter 3 Charging Energy"},
+      "inverter_3_discharging_energy": {"name": "Inverter 3 Discharging Energy"},
+      "pv_energy_l3": {"name": "PV Energy L3"},
+      "plus_power_range_start": {"name": "Power Range Start"},
+      "plus_power_range_end": {"name": "Power Range End"},
       "max_cell_voltage_pack_id": {
         "name": "Max Cell Voltage Pack"
       },
@@ -2957,6 +3019,11 @@
       }
     },
     "binary_sensor": {
+      "plus_battery_full": {"name": "Battery Full"},
+      "plus_battery_empty": {"name": "Battery Empty"},
+      "plus_standby": {"name": "Standby"},
+      "plus_error": {"name": "Error"},
+      "plus_grid_directives_active": {"name": "Grid Directives Active"},
       "dispatch_active": {
         "name": "Dispatch Active"
       },
@@ -3079,7 +3146,8 @@
           "unassigned": "Non assignée",
           "l1": "L1",
           "l2": "L2",
-          "l3": "L3"
+          "l3": "L3",
+          "l123": "L1 + L2 + L3"
         }
       },
       "autonomous_operating_mode": {

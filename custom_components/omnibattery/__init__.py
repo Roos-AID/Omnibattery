@@ -234,6 +234,8 @@ from .const import (
     HIGH_SOC_CHARGE_TAPER_FLOOR,
     HIGH_SOC_CHARGE_TAPER_GRACE_S,
     IDLE_RUNAWAY_POWER_W,
+    PHASE_SPLIT_TOLERANCE_W,
+    GRID_CHARGE_STOP_MARGIN_S,
     IDLE_RUNAWAY_GRACE_S,
     DISCHARGE_MIN_SOC_REENTRY_MARGIN,
     MIN_CHARGE_HYSTERESIS_PERCENT,
@@ -1111,6 +1113,10 @@ class ChargeDischargeController:
 
         # State tracking for predictive charging
         self.grid_charging_active = False  # True when mode is active
+        # A grid charge commanded the batteries and normal control has not taken
+        # over yet; the second is when it was found stopped.
+        self._grid_charge_ran = False
+        self._grid_charge_stopped_at: Optional[datetime] = None
         self.last_evaluation_soc = None    # SOC at last check
         self.predictive_charging_overridden = config_entry.data.get(CONF_PREDICTIVE_CHARGING_OVERRIDDEN, False)
         self._grid_charging_initialized = False  # Flag for initialization
@@ -4118,11 +4124,16 @@ class ChargeDischargeController:
         )
 
     def _slot_battery_key(self, coordinator) -> str | None:
-        """Return 'battery_<N>' for this coordinator's index, or None if unknown."""
-        try:
-            idx = self.coordinators.index(coordinator)
-        except ValueError:
+        """Return 'battery_<N>' for this coordinator's index, or None if unknown.
+
+        N follows the configured battery list, which keeps its order when a
+        battery with a disabled device is left out of ``self.coordinators``.
+        """
+        if coordinator not in self.coordinators:
             return None
+        idx = getattr(coordinator, "battery_index", None)
+        if not isinstance(idx, int):
+            idx = self.coordinators.index(coordinator)
         return f"battery_{idx + 1}"
 
     def _slot_battery_limits(self, slot: dict, coordinator) -> dict:
@@ -8140,7 +8151,13 @@ class ChargeDischargeController:
             readback_latency_s <= HOT_PATH_READBACK_MAX_LATENCY_S
         )
         current_net = coordinator.driver.net_power_from_data(data)
-        if not force_write and current_net is not None and current_net == net_power:
+        if (
+            not force_write
+            and current_net is not None
+            and current_net == net_power
+            and not ChargeDischargeController._phase_split_changed(coordinator)
+            and not ChargeDischargeController._setpoint_exceeds_limits(coordinator, data)
+        ):
             skip_write = True
             if net_power == 0:
                 # Commanded idle but the battery is actually discharging means it
@@ -8729,6 +8746,40 @@ class ChargeDischargeController:
         self._active_discharge_batteries = []
         self._active_charge_batteries = []
 
+    async def _hold_after_grid_charge(self, sensor_report_time, now=None) -> bool:
+        """Keep the batteries idle until the meter no longer shows a stopped grid charge.
+
+        The first normal cycle starts from the meter reading alone. Right after a
+        grid charge that reading still contains the charge, so it would be taken
+        for house load and discharged for a few seconds. Wait for a report made
+        after the batteries had time to stop. True while waiting.
+        """
+        if not getattr(self, "_grid_charge_ran", False):
+            return False
+        now = now or dt_util.utcnow()
+        if self._grid_charge_stopped_at is None:
+            self._grid_charge_stopped_at = now
+        settle_s = GRID_CHARGE_STOP_MARGIN_S + max(
+            (
+                float(getattr(getattr(c, "capabilities", None), "actuator_latency_s", 0) or 0)
+                for c in self.coordinators
+            ),
+            default=0.0,
+        )
+        # A meter without report times is judged on the clock.
+        reading_at = sensor_report_time if sensor_report_time is not None else now
+        if reading_at < self._grid_charge_stopped_at + timedelta(seconds=settle_s):
+            await ChargeDischargeController._stop_all_batteries_for_block(
+                self, "grid charge aftermath"
+            )
+            return True
+        self._grid_charge_ran = False
+        self._grid_charge_stopped_at = None
+        # Start clean on this reading: the filter still averages the charge in.
+        self._grid_filter_ema = None
+        self.first_execution = True
+        return False
+
     async def _stop_blocked_active_batteries(self) -> bool:
         """Stop batteries that were active before a per-battery block appeared."""
         stopped = False
@@ -8749,6 +8800,41 @@ class ChargeDischargeController:
                     self._active_discharge_batteries.remove(coordinator)
                 stopped = True
         return stopped
+
+    @staticmethod
+    def _setpoint_exceeds_limits(coordinator, data) -> bool:
+        """Whether the battery applies more than its driver allows now.
+
+        The same command must then be written again: a limit that dropped (for
+        example a spent peak budget) only takes effect on a write.
+        """
+        check = getattr(coordinator.driver, "setpoint_exceeds_limits", None)
+        return callable(check) and check(data) is True
+
+    @staticmethod
+    def _phase_split_changed(coordinator) -> bool:
+        """Whether a pending per-phase split differs from what the battery applies.
+
+        Only for a battery that takes a setpoint per phase: the same total can
+        still move power between phases, which the skip-write check on the
+        total alone would miss.
+        """
+        split = getattr(coordinator, "phase_split_w", None)
+        if not split:
+            return False
+        try:
+            if coordinator.driver.capabilities.per_phase_setpoint is not True:
+                return False
+            current = coordinator.driver.phase_setpoints_w(coordinator.data or {})
+        except (AttributeError, TypeError, ValueError):
+            return False
+        if not current:
+            return True
+        return any(
+            abs(float(value) - float(current.get(phase, 0) or 0))
+            > PHASE_SPLIT_TOLERANCE_W
+            for phase, value in split.items()
+        )
 
     @staticmethod
     def _coordinator_delivered_power(coordinator):
@@ -9293,6 +9379,7 @@ class ChargeDischargeController:
         }
         # Capture both directions before issuing any writes. Writing the first
         # direction must not erase the second direction's live intent.
+        last_commanded = getattr(self, "_last_commanded_net_sign", None) or {}
         for is_charging in (True, False):
             for coordinator in self.coordinators:
                 if ChargeDischargeController._is_battery_manual_owned(coordinator):
@@ -9300,7 +9387,12 @@ class ChargeDischargeController:
                 charge = getattr(coordinator, "commanded_charge_power", 0) or 0
                 discharge = getattr(coordinator, "commanded_discharge_power", 0) or 0
                 value = charge if is_charging else discharge
-                if value <= 0:
+                # Measured power only stands in for a command this session has
+                # not issued yet (after a restart). A battery the controller
+                # itself set idle stays idle: replaying its measured standby
+                # draw as a charge command made the battery draw more, which
+                # the next review replayed again, a self-feeding ramp.
+                if value <= 0 and last_commanded.get(coordinator) is None:
                     delivered = self._coordinator_delivered_power(coordinator)
                     if delivered is not None and (
                         delivered > 0 if is_charging else delivered < 0
@@ -10660,6 +10752,8 @@ class ChargeDischargeController:
             # A charge that waits for an autonomous battery to rest has not
             # started: the command is still normal control's.
             if self.grid_charging_active and not self._grid_charge_waiting:
+                self._grid_charge_ran = True
+                self._grid_charge_stopped_at = None
                 # The hour's balance keeps measuring: what the charge buys is
                 # deliberate, not something to export afterwards (#958).
                 balance = getattr(self, "_hourly_balance_mgr", None)
@@ -10717,6 +10811,11 @@ class ChargeDischargeController:
         # Same cadence, different failure: a configured solar-forecast sensor that
         # stops reading. Cheap state lookup, so no extra throttle.
         self._check_solar_forecast_health()
+
+        if await ChargeDischargeController._hold_after_grid_charge(
+            self, sensor_report_time, now
+        ):
+            return
 
         # Generic safety recalc on a silent sensor must re-evaluate structural state
         # (SOC/limits/blockers) but must NOT integrate the P term: the grid error is
@@ -12562,7 +12661,9 @@ async def _setup_batteries_per_link(batteries, setup_battery):
             with contextlib.suppress(Exception):
                 await coordinator.disconnect()
         raise failure
-    return [ready[i] for i in sorted(ready)]
+    # ``setup_battery`` returns None for a battery it leaves out (its device
+    # is disabled): it gets no coordinator.
+    return [ready[i] for i in sorted(ready) if ready[i] is not None]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -12646,7 +12747,25 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, opened: li
     # battery; publishing it would merge them into one registry device.
     entry_macs = publishable_macs(entry.data["batteries"])
 
+    from homeassistant.helpers import device_registry as dr
+    from .infra.battery_enablement import (
+        battery_device_disabled,
+        device_enablement_changed,
+    )
+
+    dev_reg = dr.async_get(hass)
+
     async def _setup_battery(battery_index, battery_config):
+        if battery_device_disabled(dev_reg, entry.entry_id, battery_config):
+            # A disabled device means "leave this battery alone": no connection,
+            # no polling and no commands, not just hidden entities.
+            _LOGGER.info(
+                "Battery %s at %s:%s is not set up: its device is disabled",
+                battery_config[CONF_NAME],
+                battery_config.get(CONF_HOST),
+                battery_config.get(CONF_PORT),
+            )
+            return None
         coordinator = MarstekVenusDataUpdateCoordinator(
             hass,
             battery_config,
@@ -12655,6 +12774,8 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, opened: li
             backup_discharge_store_key=f"{entry.entry_id}:{battery_index}",
             mac=entry_macs[battery_index],
         )
+        # Position in the configured battery list (time-slot keys battery_<N>).
+        coordinator.battery_index = battery_index
         # Physical phase is metadata for the safety limiter only.  It is never
         # used as an input to the global Grid 0 controller.
         coordinator.phase = normalize_battery_phase(
@@ -13145,6 +13266,22 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, opened: li
     controller._predictive_balance_fingerprint = controller.predictive_balance_fingerprint()
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    @callback
+    def _device_registry_updated(event) -> None:
+        """Reload when a battery's device is enabled or disabled."""
+        device = dev_reg.async_get(event.data.get("device_id"))
+        if device_enablement_changed(event.data, device, entry.entry_id):
+            _LOGGER.info(
+                "Battery device %s was %s; reloading Omnibattery",
+                device.name,
+                "disabled" if device.disabled_by is not None else "enabled",
+            )
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _device_registry_updated)
+    )
 
     # Home Assistant does not unload the entries when it stops, and a battery
     # left in NOM would go on regulating with nobody watching the excluded

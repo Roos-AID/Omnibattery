@@ -1,0 +1,177 @@
+"""Sessy Plus config flow: the Sessy forms with their own step ids and ceilings.
+
+Imports only ``drivers.setup`` (through ``sessy_flow``), ``const`` and Home
+Assistant. ``sessy_plus.py`` imports ``SESSY_PLUS_SETUP`` from here, so the
+driver class is imported inside the functions (cycle), as in ``sessy_flow``.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
+
+from .setup import FlowKind, SetupContext
+from .sessy_flow import _SessySetup
+
+_LOGGER = logging.getLogger(__name__)
+
+STEP_CONNECTION = "battery_connection_sessy_plus"
+STEP_RECONFIGURE = "reconfigure_battery_sessy_plus"
+
+# Three inverters of 2,500 W each (one per phase).
+_SESSY_PLUS_MAX_CHARGE_POWER_W = 7500
+_SESSY_PLUS_MAX_DISCHARGE_POWER_W = 7500
+
+
+async def _probe(host: str, port: int, username: str, password: str) -> bool:
+    from .sessy_plus import SessyPlusDriver  # local: sessy_plus.py imports this module
+
+    _LOGGER.info("Probing Sessy Plus device at %s:%s", host, port)
+    return await SessyPlusDriver.probe(host, port, username, password)
+
+
+def _driver_class():
+    from .sessy_plus import SessyPlusDriver  # local: sessy_plus.py imports this module
+
+    return SessyPlusDriver
+
+
+# Phase of inverter 1, 2 and 3. "auto" uses the phase each inverter reports in
+# /api/v2/power/status; a fixed order overrides it when that report does not
+# match the phase names of the grid meter Omnibattery protects.
+CONF_INVERTER_PHASES = "sessy_plus_inverter_phases"
+INVERTER_PHASES_AUTO = "auto"
+INVERTER_PHASE_ORDERS = (
+    "l1_l2_l3",
+    "l1_l3_l2",
+    "l2_l1_l3",
+    "l2_l3_l1",
+    "l3_l1_l2",
+    "l3_l2_l1",
+)
+
+
+def inverter_phase_order(value: Any) -> tuple[str, str, str] | None:
+    """Fixed phases of inverters 1..3 from the stored option, or None for auto."""
+    if value in INVERTER_PHASE_ORDERS:
+        return tuple(value.split("_"))  # type: ignore[return-value]
+    return None
+
+
+# Power budget per inverter. The Plus is rated 2 kW per phase continuous and
+# 2.5 kW per inverter for a short while. With a continuous limit set, an
+# inverter may run above it for at most ``peak minutes`` and then stays at the
+# continuous limit while the load lasts, until it has spent as long clearly
+# below it (0 W = off).
+CONF_CONTINUOUS_POWER_W = "sessy_plus_continuous_power_w"
+CONTINUOUS_POWER_MIN_W = 500
+CONTINUOUS_POWER_MAX_W = 2500
+CONF_PEAK_MINUTES = "sessy_plus_peak_minutes"
+PEAK_MINUTES_DEFAULT = 10
+PEAK_MINUTES_MAX = 60
+
+# Use one or two inverters for a small command, which converts more efficiently
+# than three at low load (measurement in ``sessy_plus``). Off by default: it
+# changes which phases carry the power, so the user opts in.
+CONF_FEWEST_INVERTERS = "sessy_plus_fewest_inverters"
+
+
+def continuous_power_w(value: Any) -> int:
+    """Stored continuous limit per inverter in W; 0 (off) when unset or invalid."""
+    try:
+        watts = int(round(float(value)))
+    except (TypeError, ValueError):
+        return 0
+    if watts <= 0:
+        return 0
+    return max(CONTINUOUS_POWER_MIN_W, min(CONTINUOUS_POWER_MAX_W, watts))
+
+
+def peak_minutes(value: Any) -> int:
+    """Stored peak minutes above the continuous limit, clamped; default when unset."""
+    if value is None:
+        return PEAK_MINUTES_DEFAULT
+    try:
+        minutes = int(round(float(value)))
+    except (TypeError, ValueError):
+        return PEAK_MINUTES_DEFAULT
+    return max(0, min(PEAK_MINUTES_MAX, minutes))
+
+
+class _SessyPlusSetup(_SessySetup):
+    """Sessy forms plus the inverter phases, power budget and inverter count."""
+
+    def limits_schema(self, battery_data: dict, base_fields: dict, ctx: SetupContext) -> dict:
+        fields = super().limits_schema(battery_data, base_fields, ctx)
+        saved = INVERTER_PHASES_AUTO
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            saved = (ctx.battery | battery_data).get(CONF_INVERTER_PHASES, INVERTER_PHASES_AUTO)
+        if saved not in INVERTER_PHASE_ORDERS:
+            saved = INVERTER_PHASES_AUTO
+        fields[vol.Required(CONF_INVERTER_PHASES, default=saved)] = SelectSelector(
+            SelectSelectorConfig(
+                options=[INVERTER_PHASES_AUTO, *INVERTER_PHASE_ORDERS],
+                translation_key=CONF_INVERTER_PHASES,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+        continuous, peak = 0, PEAK_MINUTES_DEFAULT
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            saved_battery = ctx.battery | battery_data
+            continuous = continuous_power_w(saved_battery.get(CONF_CONTINUOUS_POWER_W))
+            peak = peak_minutes(saved_battery.get(CONF_PEAK_MINUTES))
+        fields[vol.Required(CONF_CONTINUOUS_POWER_W, default=continuous)] = NumberSelector(
+            NumberSelectorConfig(
+                min=0, max=CONTINUOUS_POWER_MAX_W, step=50,
+                unit_of_measurement="W", mode=NumberSelectorMode.BOX,
+            )
+        )
+        fields[vol.Required(CONF_PEAK_MINUTES, default=peak)] = NumberSelector(
+            NumberSelectorConfig(
+                min=0, max=PEAK_MINUTES_MAX, step=1,
+                unit_of_measurement="min", mode=NumberSelectorMode.BOX,
+            )
+        )
+        fewest = False
+        if ctx.kind is FlowKind.OPTIONS and ctx.battery is not None:
+            fewest = (ctx.battery | battery_data).get(CONF_FEWEST_INVERTERS) is True
+        fields[vol.Required(CONF_FEWEST_INVERTERS, default=fewest)] = BooleanSelector()
+        return fields
+
+    def finalize_limits(
+        self, merged: dict, user_input: dict, battery_data: dict, ctx: SetupContext
+    ) -> None:
+        super().finalize_limits(merged, user_input, battery_data, ctx)
+        value = user_input.get(CONF_INVERTER_PHASES, INVERTER_PHASES_AUTO)
+        merged[CONF_INVERTER_PHASES] = (
+            value if value in INVERTER_PHASE_ORDERS else INVERTER_PHASES_AUTO
+        )
+        # Withdrawn options (excluded inverter, standby compensation): drop
+        # them from saved batteries.
+        merged.pop("sessy_plus_excluded_inverter", None)
+        merged.pop("sessy_plus_standby_compensation_w", None)
+        merged[CONF_CONTINUOUS_POWER_W] = continuous_power_w(user_input.get(CONF_CONTINUOUS_POWER_W, 0))
+        merged[CONF_PEAK_MINUTES] = peak_minutes(user_input.get(CONF_PEAK_MINUTES))
+        merged[CONF_FEWEST_INVERTERS] = user_input.get(CONF_FEWEST_INVERTERS) is True
+
+
+SESSY_PLUS_SETUP = _SessyPlusSetup(
+    brand="sessy_plus",
+    label="Sessy Plus",
+    connection_step=STEP_CONNECTION,
+    reconfigure_step=STEP_RECONFIGURE,
+    probe=lambda *args: _probe(*args),  # late-bound so tests can patch _probe
+    driver_class=_driver_class,
+    max_charge_power_w=_SESSY_PLUS_MAX_CHARGE_POWER_W,
+    max_discharge_power_w=_SESSY_PLUS_MAX_DISCHARGE_POWER_W,
+)

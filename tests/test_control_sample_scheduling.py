@@ -1101,3 +1101,34 @@ def test_reserve_holding_starts_the_first_cycle_at_zero():
 
     assert writes == [(0, 0)]
     assert controller.previous_power == 0
+
+
+def test_normal_control_waits_until_the_meter_no_longer_shows_the_grid_charge():
+    """A full battery must not discharge against its own, just stopped, charge."""
+    stopped = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    holder = {"state": _state(7000, stopped)}  # 1 kW house + 6 kW charge
+    controller = _main_controller(holder, [])
+    controller.previous_power = 0.0
+    controller.last_output_sign = 0
+    controller.first_execution = True
+    controller._grid_charge_ran = True
+    controller._grid_charge_stopped_at = None
+    writes = []
+
+    async def _write(_coordinator, charge, discharge, **_kwargs):
+        writes.append((charge, discharge))
+
+    controller._set_battery_power = _write
+
+    asyncio.run(controller._run_control_cycle(now=stopped + timedelta(seconds=1)))
+    # A report from before the batteries had time to stop does not count either.
+    holder["state"] = _state(4000, stopped + timedelta(seconds=1.5))
+    asyncio.run(controller._run_control_cycle(now=stopped + timedelta(seconds=2)))
+    assert writes and all(write == (0, 0) for write in writes)
+    assert controller._grid_charge_ran is True
+
+    holder["state"] = _state(1000, stopped + timedelta(seconds=12))
+    asyncio.run(controller._run_control_cycle(now=stopped + timedelta(seconds=12)))
+    assert controller._grid_charge_ran is False
+    assert controller.first_execution is False
+    assert controller.previous_power == -1000  # the house load only

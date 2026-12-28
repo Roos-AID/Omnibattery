@@ -1227,3 +1227,22 @@ async def test_a_stale_refusal_clock_starts_over():
 
     assert getattr(coord, "_discharge_refused_soc", None) is None
     assert _available_for_discharge(ctrl, coord) == [coord]
+
+
+async def test_unchanged_command_is_written_when_the_battery_exceeds_its_limit(monkeypatch):
+    """A limit that dropped under a steady command only takes effect on a write."""
+    coord = _Coord({
+        "force_mode": 2,
+        "set_charge_power": 0,
+        "set_discharge_power": 300,
+        "battery_power": -300,
+    })
+    coord.apply_power = AsyncMock(return_value=_ok(-300, battery_power_w=-300))
+    monkeypatch.setattr(
+        type(coord.driver), "setpoint_exceeds_limits", lambda self, data: True,
+        raising=False,
+    )
+
+    await ChargeDischargeController._set_battery_power(_controller(), coord, 0, 300)
+
+    coord.apply_power.assert_awaited_once()
