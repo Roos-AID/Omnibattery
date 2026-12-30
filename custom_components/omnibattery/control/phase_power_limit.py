@@ -230,6 +230,7 @@ class PhasePowerLimiter:
         # as 0 W per phase.
         self._reported_splits: dict[Any, tuple[bool, dict[str, float]]] = {}
         self._limited_batteries: dict[Any, dict[str, Any]] = {}
+        self._previous_limited: dict[Any, dict[str, Any]] = {}
         self._last_log_signature: dict[str, tuple[Any, ...]] = {}
         self._manual_warning_created = False
         self.refresh_config()
@@ -275,11 +276,16 @@ class PhasePowerLimiter:
     def begin_cycle(self) -> None:
         """Forget distribution plans from the previous control cycle."""
         self._planned.clear()
-        self._limited_batteries.clear()
+        self._previous_limited = self._limited_batteries
+        self._limited_batteries = {}
         self._phase_splits.clear()
         for coordinator in getattr(self.controller, "coordinators", []) or []:
             if getattr(coordinator, "phase_split_w", None) is not None:
                 coordinator.phase_split_w = None
+
+    def keep_last_orders(self) -> None:
+        """Keep reporting the previous cycle's caps: its orders are still running."""
+        self._limited_batteries = {**self._previous_limited, **self._limited_batteries}
 
     def _battery_phase(self, coordinator: Any) -> str | None:
         phase = getattr(coordinator, "phase", None)
@@ -1329,6 +1335,8 @@ class PhasePowerLimiter:
             if snapshot.get("degraded")
             and (snapshot.get("configured") or phase_batteries.get(phase))
         ]
+        # A managed EV charger is held to the phase limits without a battery there.
+        has_charger = getattr(self.controller, "_ev_charging_mgr", None) is not None
         if not self.enabled:
             state = "disabled"
             limited_details = []
@@ -1336,6 +1344,11 @@ class PhasePowerLimiter:
             state = "degraded"
         elif limited_details:
             state = "limiting"
+        elif not any(
+            snapshot["configured"] and (phase_batteries[phase] or has_charger)
+            for phase, snapshot in phases.items()
+        ):
+            state = "not_configured"
         else:
             state = "active"
 
