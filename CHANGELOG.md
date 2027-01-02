@@ -16,6 +16,16 @@
 - **A battery whose device is disabled in Home Assistant is left alone**: it is no longer set up, polled or commanded (before, only its entities were hidden and Omnibattery kept controlling it, which for example switched a Sessy back to its API strategy). Enabling or disabling the device reloads Omnibattery. Time-slot battery scopes keep pointing at the right battery.
 - **Phase protection no longer turns an idle battery's standby draw into a charge command**: after every phase-sensor update the safety review replayed the measured power of a battery the controller had set idle. A battery that draws a little standby power (a Sessy Plus draws about 70 W) was then told to charge at that power, drew more, and the next review raised it again, so the setpoint kept ramping and dropping every few seconds. Measured power now only stands in before the first command after a restart.
 
+## [2.1.1] - 2027-01-01
+
+### Fixed
+
+- **Batteries left idle after a full charge** (Venus E v2, v3 and E Max with *100% Charge Voltage Taper* on): when the battery stopped the charge by itself before showing 100 %, Omnibattery could repeat the 60-second cell measurement for hours, without controlling any battery meanwhile, and fill the balance history with low readings. It now measures once per full charge.
+- **Home Assistant 2027.1: solar forecasts of the Energy dashboard are found again** (PR#1152): with several forecasts, or a template sensor that adds them up, the plan and High-Price Sale lost all or part of the hourly forecast. Thanks to @Rustam751.
+- **Three-phase protection leaves alone a charge the battery started by itself** (#1134): a Zendure recharging up to its minimum SOC could see that charge taken as Omnibattery's own order and then cut. Thanks to @Flash3dee.
+- **Grid charge stuck above *Maximum Grid Import* with three-phase protection on** (#1060): after the charge was stopped, the battery could be sent back to charge and never discharge the excess. Thanks to @zyzz47.
+- **Peak Shaving no longer stops a charge that just started** (#1157): below the SOC threshold with a grid target above 0 W, a battery read every few seconds could start and stop over and over. Thanks to @Giolovin.
+
 ## [2.1.0] - 2026-12-29
 
 ### Added
